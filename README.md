@@ -79,7 +79,7 @@ Trained on **60 train / 15 val / 20 test** seed-disjoint randomized boulder-flow
 
 1. **Opposing Wind Waves (`wave_dispersion.py`):** 3D-FFT dispersion fitting separates non-dispersive bulk advection ($\omega = \mathbf{k}\cdot\mathbf{U}$) from dispersive gravity-capillary wind waves ($\omega = \mathbf{k}\cdot\mathbf{U} \pm \sqrt{(g + \frac{\sigma}{\rho}k^2)k\tanh(kh)}$):
    - Under moderate-to-strong opposing wind waves (`amp = 25, 50` against a `+1.00 m/s` current), standard optical flow (`dis_medium`, `farneback`, `fft_lspiv`) suffers **`0.503–0.874 m/s`** error, whereas **`3dfft_dispersion` recovers `+1.000 m/s` (`0.000 m/s` error)**. Under extreme storm waves (`amp = 80`), error rises to `0.600 m/s` (still outperforming `dis_medium`'s `0.804 m/s`).
-2. **Shallow Relative Bathymetry (`stillwater_bathymetry.py`):** Stumpf (2003) log-band ratio ($\ln(nR_B)/\ln(nR_G)$) maps relative depth & drop-off gradients in clear shallow water and flags dark shadows (`shadow_pct`) that mimic deep pools.
+2. **Shallow Relative Bathymetry (`stillwater_bathymetry.py`):** Stumpf (2003) log-band ratio (`ln(nR_B) / ln(nR_G)`) maps relative depth & drop-off gradients in clear shallow water and flags dark shadows (`shadow_pct`) that mimic deep pools.
 3. **Mirror-Flat Stillwater & Confidence Guard (`stillwater_bathymetry.py`):** Forward–Backward optical flow consistency + texture gradient automatically flags low-texture/stillwater frames (`is_stillwater`) and switches to **Stillwater Structure HSI** (bank/wood cover + weed-line edge + shade + depth drop-off).
 
 ### 5. Unbiased Zero-Shot Out-of-Distribution (OOD) Validation (`results/ood_benchmark_summary.csv`)
