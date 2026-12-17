@@ -1,0 +1,31 @@
+{
+  "protocol": "Controlled A/B (seed=42, 25 epochs, identical cache_v6_npz split, HydroNetV6 126,915 params)",
+  "n_train": 510,
+  "n_val": 57,
+  "results": [
+    {
+      "variant": "UNet_EPE_Only",
+      "lambda_grad": 0.0,
+      "lambda_div": 0.0,
+      "train_time_s": 221.68,
+      "best_val_epe_px": 0.4148,
+      "bodart07_epe_ms": 0.2696,
+      "bodart07_mape_pct": 8.82,
+      "bodart08_epe_ms": 0.5369,
+      "bodart08_mape_pct": 29.29,
+      "rot90_glare_mae_ms": 0.9383
+    },
+    {
+      "variant": "UNet_PINN_Grad_Cont",
+      "lambda_grad": 0.25,
+      "lambda_div": 0.02,
+      "train_time_s": 208.51,
+      "best_val_epe_px": 0.4024,
+      "bodart07_epe_ms": 0.2754,
+      "bodart07_mape_pct": 11.08,
+      "bodart08_epe_ms": 0.4405,
+      "bodart08_mape_pct": 28.29,
+      "rot90_glare_mae_ms": 1.1155
+    }
+  ]
+}

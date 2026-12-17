@@ -1,0 +1,125 @@
+[
+  {
+    "dataset": "geul_hommerich_ortho",
+    "source": "Zenodo 15002591 (Hommerich, Geul River)",
+    "resolution": "480x565",
+    "video_fps": 33.33,
+    "cpu_fps": 52.41,
+    "mean_speed_ms": 0.901,
+    "p95_speed_ms": 1.429,
+    "eddy_area_pct": 17.56,
+    "seam_area_pct": 5.28,
+    "top_hsi_score": 100.0,
+    "top_spots": [
+      {
+        "rank": 1,
+        "target_x": 361,
+        "target_y": 513,
+        "cast_x": 331,
+        "cast_y": 512,
+        "hsi_score": 100.0,
+        "local_speed_ms": 0.299
+      },
+      {
+        "rank": 2,
+        "target_x": 8,
+        "target_y": 334,
+        "cast_x": 4,
+        "cast_y": 337,
+        "hsi_score": 99.7,
+        "local_speed_ms": 0.297
+      },
+      {
+        "rank": 3,
+        "target_x": 170,
+        "target_y": 516,
+        "cast_x": 141,
+        "cast_y": 515,
+        "hsi_score": 99.0,
+        "local_speed_ms": 0.295
+      }
+    ]
+  },
+  {
+    "dataset": "geul_control",
+    "source": "localdevices/pyorc (Geul Control)",
+    "resolution": "480x270",
+    "video_fps": 10.0,
+    "cpu_fps": 22.53,
+    "mean_speed_ms": 0.052,
+    "p95_speed_ms": 0.142,
+    "eddy_area_pct": 13.17,
+    "seam_area_pct": 0.0,
+    "top_hsi_score": 100.0,
+    "top_spots": [
+      {
+        "rank": 1,
+        "target_x": 50,
+        "target_y": 155,
+        "cast_x": 46,
+        "cast_y": 175,
+        "hsi_score": 100.0,
+        "local_speed_ms": 0.2
+      },
+      {
+        "rank": 2,
+        "target_x": 87,
+        "target_y": 134,
+        "cast_x": 83,
+        "cast_y": 143,
+        "hsi_score": 87.6,
+        "local_speed_ms": 0.099
+      },
+      {
+        "rank": 3,
+        "target_x": 300,
+        "target_y": 46,
+        "cast_x": 308,
+        "cast_y": 41,
+        "hsi_score": 87.4,
+        "local_speed_ms": 0.095
+      }
+    ]
+  },
+  {
+    "dataset": "ngwerere_20191103",
+    "source": "localdevices/pyorc (Ngwerere River)",
+    "resolution": "480x270",
+    "video_fps": 30.0,
+    "cpu_fps": 44.7,
+    "mean_speed_ms": 0.069,
+    "p95_speed_ms": 0.287,
+    "eddy_area_pct": 4.44,
+    "seam_area_pct": 4.72,
+    "top_hsi_score": 100.0,
+    "top_spots": [
+      {
+        "rank": 1,
+        "target_x": 440,
+        "target_y": 46,
+        "cast_x": 437,
+        "cast_y": 61,
+        "hsi_score": 100.0,
+        "local_speed_ms": 0.209
+      },
+      {
+        "rank": 2,
+        "target_x": 175,
+        "target_y": 250,
+        "cast_x": 175,
+        "cast_y": 264,
+        "hsi_score": 97.5,
+        "local_speed_ms": 0.184
+      },
+      {
+        "rank": 3,
+        "target_x": 247,
+        "target_y": 261,
+        "cast_x": 248,
+        "cast_y": 265,
+        "hsi_score": 91.4,
+        "local_speed_ms": 0.256
+      }
+    ]
+  }
+]

@@ -1,0 +1,12 @@
+{
+  "device_used": "cpu",
+  "hydronet_params": 266283,
+  "hydronet_onnx_kb": 1048.0,
+  "train_time_s": 467.52,
+  "onnx_cpu_fps": 9.24,
+  "test_raw_dis_fast_epe_ms": 0.4401,
+  "test_hydronet_epe_ms": 0.3054,
+  "test_hydronet_hsi_mae": 15.77,
+  "test_histgbt_hsi_mae": 7.96,
+  "test_histgbt_r2": 0.6787
+}

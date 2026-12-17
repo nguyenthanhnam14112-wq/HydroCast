@@ -1,0 +1,6 @@
+model,paradigm,size_kb,n_gt_points,mean_epe_ms,epe_ci95_lo,epe_ci95_hi,mean_mape_pct,mape_ci95_lo,mape_ci95_hi,mean_cpu_fps
+dis_fast,Classical CV,0.0,8458,0.3972,0.3931,0.4009,25.52,25.13,25.89,81.62
+dis_medium,Classical CV,0.0,8458,0.3357,0.3319,0.3395,22.29,21.92,22.68,47.56
+DIS-Med + HydroNet v6 FP32,PINN-ONNX (534 KB),534.2,8458,0.3062,0.3034,0.3093,14.24,14.03,14.47,6.13
+DIS-Med + HydroNet v6 INT8,PINN-ONNX (216 KB),216.0,8458,0.3048,0.3021,0.3077,14.35,14.13,14.55,3.88
+neuflow_v2,DL ONNX (40.2 MB),41213.1,8458,0.3868,0.3828,0.3911,27.33,26.96,27.71,0.88

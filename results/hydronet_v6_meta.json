@@ -1,0 +1,20 @@
+{
+  "device": "cuda",
+  "gpu_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "params": 126915,
+  "train_samples": 523,
+  "val_samples": 44,
+  "dataset_breakdown": {
+    "bodart_gt_train": 275,
+    "bodart_gt_val": 24,
+    "syn_train": 180,
+    "syn_val": 20,
+    "real_train": 68
+  },
+  "epochs": 60,
+  "train_time_s": 559.39,
+  "data_build_s": 0.0,
+  "fp32_kb": 534.2,
+  "int8_kb": 216.0,
+  "best_val_total": 0.9028
+}

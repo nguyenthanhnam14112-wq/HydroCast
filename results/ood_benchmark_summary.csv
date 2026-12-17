@@ -1,0 +1,33 @@
+benchmark,model,epe_mae_ms,cpu_fps
+Rotated_90deg_Downward,dis_fast (Classical),0.2337,268.91
+Rotated_90deg_Downward,dis_medium (Classical),0.2126,123.51
+Rotated_90deg_Downward,neuflow_v2 (DL ONNX),0.1275,1.48
+Rotated_90deg_Downward,HydroNet_v2 (Old),1.258,91.96
+Rotated_90deg_Downward,HydroNet_v3_Tiny (PINN-ONNX),0.2657,70.11
+Rotated_90deg_Downward,HydroNet_v3_Base (PINN-ONNX),0.2704,12.66
+Rotated_180deg_RightToLeft,dis_fast (Classical),0.2414,279.21
+Rotated_180deg_RightToLeft,dis_medium (Classical),0.2355,101.1
+Rotated_180deg_RightToLeft,neuflow_v2 (DL ONNX),0.1147,1.28
+Rotated_180deg_RightToLeft,HydroNet_v2 (Old),1.5061,87.77
+Rotated_180deg_RightToLeft,HydroNet_v3_Tiny (PINN-ONNX),0.2773,49.88
+Rotated_180deg_RightToLeft,HydroNet_v3_Base (PINN-ONNX),0.325,12.11
+HeldOut_Real_GeulControl,dis_fast (Classical),0.3932,434.7
+HeldOut_Real_GeulControl,dis_medium (Classical),0.3437,224.3
+HeldOut_Real_GeulControl,HydroNet_v2 (Old),0.2333,35.4
+HeldOut_Real_GeulControl,HydroNet_v3_Tiny (PINN-ONNX),0.3822,6.5
+HeldOut_Real_GeulControl,HydroNet_v3_Base (PINN-ONNX),0.4194,2.9
+HeldOut_Bodart_drone01,dis_fast (Classical),0.2376,394.8
+HeldOut_Bodart_drone01,dis_medium (Classical),0.1681,199.4
+HeldOut_Bodart_drone01,HydroNet_v2 (Old),0.2794,40.3
+HeldOut_Bodart_drone01,HydroNet_v3_Tiny (PINN-ONNX),0.1791,9.8
+HeldOut_Bodart_drone01,HydroNet_v3_Base (PINN-ONNX),0.195,3.0
+HeldOut_Bodart_oblique00,dis_fast (Classical),0.2672,489.1
+HeldOut_Bodart_oblique00,dis_medium (Classical),0.1566,238.4
+HeldOut_Bodart_oblique00,HydroNet_v2 (Old),0.6012,39.4
+HeldOut_Bodart_oblique00,HydroNet_v3_Tiny (PINN-ONNX),0.3066,9.7
+HeldOut_Bodart_oblique00,HydroNet_v3_Base (PINN-ONNX),0.2125,4.6
+HeldOut_Bodart_oblique01,dis_fast (Classical),0.3195,529.4
+HeldOut_Bodart_oblique01,dis_medium (Classical),0.2391,199.7
+HeldOut_Bodart_oblique01,HydroNet_v2 (Old),0.3195,41.0
+HeldOut_Bodart_oblique01,HydroNet_v3_Tiny (PINN-ONNX),0.2377,30.9
+HeldOut_Bodart_oblique01,HydroNet_v3_Base (PINN-ONNX),0.2887,1.5

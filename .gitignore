@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+dist/
+build/
+*.egg-info/
+
+# Datasets (downloaded via core/experiments/00_download_data.py)
+data/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Flutter build artifacts
+hydrocast_app/.dart_tool/
+hydrocast_app/.flutter-plugins
+hydrocast_app/.flutter-plugins-dependencies
+hydrocast_app/build/

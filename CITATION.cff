@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software or benchmark in your research, please cite it as below."
+title: "HydroCast: Physics-Informed Surface Velocimetry and Hydraulic Microhabitat Mapping"
+version: 1.0.0
+date-released: 2026-12-16
+license: MIT
+authors:
+  - family-names: "Nguyen"
+    given-names: "Thanh Nam"
+    alias: "nguyenthanhnam14112-wq"
+keywords:
+  - optical-flow
+  - lspiv
+  - river-velocimetry
+  - fluid-dynamics
+  - hydraulic-habitat
+  - computer-vision

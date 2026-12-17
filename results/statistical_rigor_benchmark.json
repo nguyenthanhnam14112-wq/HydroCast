@@ -1,0 +1,88 @@
+{
+  "held_out_bodart_07_08": [
+    {
+      "model": "dis_fast",
+      "paradigm": "Classical CV",
+      "size_kb": 0.0,
+      "n_gt_points": 8458,
+      "mean_epe_ms": 0.3972,
+      "epe_ci95_lo": 0.3931,
+      "epe_ci95_hi": 0.4009,
+      "mean_mape_pct": 25.52,
+      "mape_ci95_lo": 25.13,
+      "mape_ci95_hi": 25.89,
+      "mean_cpu_fps": 81.62
+    },
+    {
+      "model": "dis_medium",
+      "paradigm": "Classical CV",
+      "size_kb": 0.0,
+      "n_gt_points": 8458,
+      "mean_epe_ms": 0.3357,
+      "epe_ci95_lo": 0.3319,
+      "epe_ci95_hi": 0.3395,
+      "mean_mape_pct": 22.29,
+      "mape_ci95_lo": 21.92,
+      "mape_ci95_hi": 22.68,
+      "mean_cpu_fps": 47.56
+    },
+    {
+      "model": "DIS-Med + HydroNet v6 FP32",
+      "paradigm": "PINN-ONNX (534 KB)",
+      "size_kb": 534.2,
+      "n_gt_points": 8458,
+      "mean_epe_ms": 0.3062,
+      "epe_ci95_lo": 0.3034,
+      "epe_ci95_hi": 0.3093,
+      "mean_mape_pct": 14.24,
+      "mape_ci95_lo": 14.03,
+      "mape_ci95_hi": 14.47,
+      "mean_cpu_fps": 6.13
+    },
+    {
+      "model": "DIS-Med + HydroNet v6 INT8",
+      "paradigm": "PINN-ONNX (216 KB)",
+      "size_kb": 216.0,
+      "n_gt_points": 8458,
+      "mean_epe_ms": 0.3048,
+      "epe_ci95_lo": 0.3021,
+      "epe_ci95_hi": 0.3077,
+      "mean_mape_pct": 14.35,
+      "mape_ci95_lo": 14.13,
+      "mape_ci95_hi": 14.55,
+      "mean_cpu_fps": 3.88
+    },
+    {
+      "model": "neuflow_v2",
+      "paradigm": "DL ONNX (40.2 MB)",
+      "size_kb": 41213.1,
+      "n_gt_points": 8458,
+      "mean_epe_ms": 0.3868,
+      "epe_ci95_lo": 0.3828,
+      "epe_ci95_hi": 0.3911,
+      "mean_mape_pct": 27.33,
+      "mape_ci95_lo": 26.96,
+      "mape_ci95_hi": 27.71,
+      "mean_cpu_fps": 0.88
+    }
+  ],
+  "paired_wilcoxon_tests": {
+    "v6_int8_vs_dis_medium": {
+      "epe_p_value": 7.146e-19,
+      "mape_p_value": 6.661e-290,
+      "delta_epe_ms": -0.0309,
+      "delta_mape_pct": -7.94
+    },
+    "v6_int8_vs_dis_fast": {
+      "epe_p_value": 0.0,
+      "mape_p_value": 0.0,
+      "delta_epe_ms": -0.0924,
+      "delta_mape_pct": -11.17
+    }
+  },
+  "rotated_90_glare_ood": {
+    "dis_medium_mae_ms": 0.1856,
+    "v6_int8_mae_ms": 0.1424,
+    "improvement_pct": 23.3
+  }
+}

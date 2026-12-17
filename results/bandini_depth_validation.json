@@ -1,0 +1,52 @@
+{
+  "dataset": "Bandini et al. (2021) \u2014 Zenodo 5149856 (PIV.mat measured depth_AT_Vsurf)",
+  "sites": [
+    {
+      "site": "Guden_GamleSkibelundvej",
+      "n_points": 88,
+      "mean_true_depth_m": 2.092,
+      "manning_mae_m": 0.343,
+      "constant_mean_mae_m": 0.667,
+      "spearman_rho": 0.8712,
+      "p_value": 0.0
+    },
+    {
+      "site": "Guden_Svostrupvej",
+      "n_points": 18,
+      "mean_true_depth_m": 2.665,
+      "manning_mae_m": 0.529,
+      "constant_mean_mae_m": 0.336,
+      "spearman_rho": 0.5318,
+      "p_value": 0.0231
+    },
+    {
+      "site": "Kilan",
+      "n_points": 77,
+      "mean_true_depth_m": 0.721,
+      "manning_mae_m": 0.351,
+      "constant_mean_mae_m": 0.115,
+      "spearman_rho": 0.2046,
+      "p_value": 0.0742
+    },
+    {
+      "site": "Krok?n",
+      "n_points": 98,
+      "mean_true_depth_m": 0.561,
+      "manning_mae_m": 0.361,
+      "constant_mean_mae_m": 0.135,
+      "spearman_rho": -0.386,
+      "p_value": 0.0001
+    },
+    {
+      "site": "?tran",
+      "n_points": 83,
+      "mean_true_depth_m": 0.619,
+      "manning_mae_m": 0.305,
+      "constant_mean_mae_m": 0.124,
+      "spearman_rho": 0.5905,
+      "p_value": 0.0
+    }
+  ],
+  "overall_manning_mae_m": 0.378,
+  "overall_constant_mean_mae_m": 0.275
+}

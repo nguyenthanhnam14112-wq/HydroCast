@@ -1,0 +1,205 @@
+"""Validate HydroCast PHABSIM suitability against real open-access wild fish datasets:
+1. Van Driessche et al. (2026) — Zenodo 22873133: Electric fishing in 13 Walloon streams (3,590 fish).
+2. Hagmayer, Furness & Pollux (2021) — Zenodo 4666547: Microhabitat quadrat surveys with depth & velocity.
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import sys
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from scipy.stats import mannwhitneyu, spearmanr
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "core"))
+
+from hydrocast.habitat_score import (
+    SPECIES_PROFILES,
+    compute_phabsim_depth_si,
+    compute_phabsim_velocity_si,
+)
+
+
+def bootstrap_ci(vals: np.ndarray, n_boot: int = 1000, seed: int = 42) -> tuple[float, float]:
+    rng = np.random.default_rng(seed)
+    arr = np.asarray(vals, dtype=np.float64)
+    if arr.size == 0:
+        return 0.0, 0.0
+    means = [float(np.mean(rng.choice(arr, size=arr.size, replace=True))) for _ in range(n_boot)]
+    return round(float(np.percentile(means, 2.5)), 4), round(float(np.percentile(means, 97.5)), 4)
+
+
+def evaluate_walloon_2025() -> dict[str, object]:
+    sites = pd.read_csv(ROOT / "data" / "fish_walloon_22873133" / "SITES.csv", sep=None, engine="python", encoding="latin1")
+    fish = pd.read_csv(ROOT / "data" / "fish_walloon_22873133" / "FISH.csv", sep=None, engine="python", encoding="latin1")
+
+    t_cols = [c for c in sites.columns if c.startswith("T") and c.endswith("_sec")]
+    d_cols = [c for c in sites.columns if c.startswith("Depth") and c.endswith("_cm")]
+
+    sites["mean_t_sec"] = sites[t_cols].apply(pd.to_numeric, errors="coerce").mean(axis=1)
+    sites["d_len_m"] = pd.to_numeric(sites["D_length_m"], errors="coerce")
+    sites["vel_ms"] = sites["d_len_m"] / sites["mean_t_sec"]
+    sites["depth_m"] = sites[d_cols].apply(pd.to_numeric, errors="coerce").mean(axis=1) / 100.0
+
+    stream_hyd = sites.groupby("Location", as_index=False).agg(
+        vel_ms=("vel_ms", "mean"),
+        depth_m=("depth_m", "mean"),
+        width_m=("Width_m", "mean"),
+    )
+
+    fish["count"] = pd.to_numeric(fish["For_ind"], errors="coerce").fillna(1.0)
+    fish["is_trout"] = fish["Species_Eng"].astype(str).str.contains("trout", case=False, na=False)
+    stream_fish = fish.groupby("Location", as_index=False).agg(
+        total_fish=("count", "sum"),
+        trout_count=("count", lambda s: float(s[fish.loc[s.index, "is_trout"]].sum())),
+        species_richness=("Species_Eng", "nunique"),
+    )
+
+    merged = pd.merge(stream_hyd, stream_fish, on="Location", how="inner").dropna(subset=["vel_ms", "depth_m"])
+    prof = SPECIES_PROFILES["stream_trout"]
+    v_si = compute_phabsim_velocity_si(merged["vel_ms"].to_numpy(dtype=np.float32), prof)
+    d_si = compute_phabsim_depth_si(merged["depth_m"].to_numpy(dtype=np.float32), prof)
+    hsi = 100.0 * (0.65 * v_si + 0.35 * d_si)
+    merged["hsi"] = hsi
+
+    rho_tot, p_tot = spearmanr(merged["hsi"], merged["total_fish"])
+    rho_tr, p_tr = spearmanr(merged["hsi"], merged["trout_count"])
+
+    med_hsi = float(np.median(merged["hsi"]))
+    hi = merged[merged["hsi"] >= med_hsi]["total_fish"].to_numpy(dtype=np.float64)
+    lo = merged[merged["hsi"] < med_hsi]["total_fish"].to_numpy(dtype=np.float64)
+    u_stat, p_mw = mannwhitneyu(hi, lo, alternative="two-sided") if (len(hi) > 0 and len(lo) > 0) else (0.0, 1.0)
+
+    return {
+        "dataset": "Van Driessche et al. (2026) — Zenodo 22873133 (Walloon Streams, Belgium)",
+        "n_streams": int(len(merged)),
+        "total_fish_individuals": int(merged["total_fish"].sum()),
+        "spearman_hsi_vs_total_fish": {"rho": round(float(rho_tot), 4), "p_value": round(float(p_tot), 4)},
+        "spearman_hsi_vs_trout": {"rho": round(float(rho_tr), 4), "p_value": round(float(p_tr), 4)},
+        "high_hsi_mean_fish": round(float(np.mean(hi)), 2),
+        "high_hsi_ci95": bootstrap_ci(hi),
+        "low_hsi_mean_fish": round(float(np.mean(lo)), 2),
+        "low_hsi_ci95": bootstrap_ci(lo),
+        "mann_whitney_p": round(float(p_mw), 4),
+        "streams": merged[["Location", "vel_ms", "depth_m", "hsi", "total_fish", "trout_count"]].round(3).to_dict(orient="records"),
+    }
+
+
+def evaluate_hagmayer_2021() -> dict[str, object]:
+    df = pd.read_csv(
+        ROOT / "data" / "fish_hagmayer_4666547" / "DryadData" / "transect_data.csv",
+        sep=None,
+        engine="python",
+        encoding="latin1",
+    )
+    df["depth"] = pd.to_numeric(df["depth"], errors="coerce")
+    df["velocity"] = pd.to_numeric(df["velocity"], errors="coerce")
+    df["occurance"] = pd.to_numeric(df["occurance"], errors="coerce").fillna(0.0)
+    df = df.dropna(subset=["depth", "velocity"])
+
+    quads = df.groupby("quadrat", as_index=False).agg(
+        depth_m=("depth", "mean"),
+        vel_ms=("velocity", "mean"),
+        fish_present=("occurance", "max"),
+        fish_sum=("occurance", "sum"),
+    )
+
+    # Evaluate calm-edge / ambush-fish PHABSIM curve (snakehead_bass / poeciliid calm-margin analog)
+    prof = SPECIES_PROFILES["snakehead_bass"]
+    v_si = compute_phabsim_velocity_si(quads["vel_ms"].to_numpy(dtype=np.float32), prof)
+    d_si = compute_phabsim_depth_si(quads["depth_m"].to_numpy(dtype=np.float32), prof)
+    quads["hsi"] = 100.0 * (0.65 * v_si + 0.35 * d_si)
+
+    rho_occ, p_occ = spearmanr(quads["hsi"], quads["fish_present"])
+    q75 = float(np.percentile(quads["hsi"], 75))
+    q25 = float(np.percentile(quads["hsi"], 25))
+    hi = quads[quads["hsi"] >= q75]["fish_present"].to_numpy(dtype=np.float64)
+    lo = quads[quads["hsi"] <= q25]["fish_present"].to_numpy(dtype=np.float64)
+    _, p_mw = mannwhitneyu(hi, lo, alternative="two-sided") if (len(hi) > 0 and len(lo) > 0) else (0.0, 1.0)
+
+    return {
+        "dataset": "Hagmayer, Furness & Pollux (2021) — Zenodo 4666547 (Microhabitat Transects)",
+        "n_quadrats": int(len(quads)),
+        "spearman_hsi_vs_occurrence": {"rho": round(float(rho_occ), 4), "p_value": round(float(p_occ), 6)},
+        "top_quartile_occ_rate": round(float(np.mean(hi)), 4),
+        "top_quartile_ci95": bootstrap_ci(hi),
+        "bottom_quartile_occ_rate": round(float(np.mean(lo)), 4),
+        "bottom_quartile_ci95": bootstrap_ci(lo),
+        "mann_whitney_p": round(float(p_mw), 6),
+        "quadrats_sample": quads.sample(min(400, len(quads)), random_state=42)[["vel_ms", "depth_m", "hsi", "fish_present"]].to_dict(orient="records"),
+    }
+
+
+def make_chart(walloon: dict, hagmayer: dict, out_path: pathlib.Path) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8), dpi=150)
+    fig.patch.set_facecolor("#0e1117")
+    for ax in axes:
+        ax.set_facecolor("#151a24")
+        ax.tick_params(colors="#cbd5e1")
+        for sp in ax.spines.values():
+            sp.set_color("#334155")
+
+    # Panel 1: Walloon 13 streams (HSI vs Total Fish)
+    w_df = pd.DataFrame(walloon["streams"])
+    axes[0].scatter(w_df["hsi"], w_df["total_fish"], s=85, color="#38bdf8", edgecolor="white", linewidth=0.9, zorder=3)
+    for _, r in w_df.iterrows():
+        axes[0].annotate(r["Location"], (r["hsi"], r["total_fish"]), xytext=(5, 4), textcoords="offset points", color="#94a3b8", fontsize=7.5)
+    axes[0].set_title(
+        f"Walloon 2025 Electrofishing (n={walloon['n_streams']} streams, {walloon['total_fish_individuals']} fish)\n"
+        f"Spearman rho = {walloon['spearman_hsi_vs_total_fish']['rho']:+.3f} (p = {walloon['spearman_hsi_vs_total_fish']['p_value']:.3f})",
+        color="white",
+        fontsize=10,
+    )
+    axes[0].set_xlabel("HydroCast PHABSIM HSI (0-100)", color="#cbd5e1")
+    axes[0].set_ylabel("Measured Total Fish Count", color="#cbd5e1")
+    axes[0].grid(alpha=0.2, color="#475569")
+
+    # Panel 2: Hagmayer 2021 Top vs Bottom HSI quartile fish presence rate with 95% CI
+    labels = ["Bottom 25% HSI\n(Poor Hydraulics)", "Top 25% HSI\n(Optimal Hydraulics)"]
+    means = [hagmayer["bottom_quartile_occ_rate"] * 100.0, hagmayer["top_quartile_occ_rate"] * 100.0]
+    ci_lo = [
+        means[0] - hagmayer["bottom_quartile_ci95"][0] * 100.0,
+        means[1] - hagmayer["top_quartile_ci95"][0] * 100.0,
+    ]
+    ci_hi = [
+        hagmayer["bottom_quartile_ci95"][1] * 100.0 - means[0],
+        hagmayer["top_quartile_ci95"][1] * 100.0 - means[1],
+    ]
+    bars = axes[1].bar(labels, means, color=["#64748b", "#22d3ee"], width=0.52, edgecolor="white", linewidth=0.8)
+    axes[1].errorbar(labels, means, yerr=[ci_lo, ci_hi], fmt="none", ecolor="#facc15", elinewidth=2, capsize=6)
+    for b, m in zip(bars, means):
+        axes[1].text(b.get_x() + b.get_width() / 2.0, m + 2.2, f"{m:.1f}%", ha="center", color="white", fontweight="bold", fontsize=10)
+    axes[1].set_ylim(0, max(means) + 16)
+    axes[1].set_title(
+        f"Hagmayer 2021 Microhabitat Transects (n={hagmayer['n_quadrats']} quadrats)\n"
+        f"Spearman rho = {hagmayer['spearman_hsi_vs_occurrence']['rho']:+.3f} | Mann-Whitney p = {hagmayer['mann_whitney_p']:.2e}",
+        color="white",
+        fontsize=10,
+    )
+    axes[1].set_ylabel("Fish Occurrence Rate (% ± 95% CI)", color="#cbd5e1")
+    axes[1].grid(axis="y", alpha=0.2, color="#475569")
+
+    plt.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=150, facecolor=fig.get_facecolor())
+    plt.close(fig)
+
+
+def main() -> None:
+    walloon = evaluate_walloon_2025()
+    hagmayer = evaluate_hagmayer_2021()
+    out = {"walloon_2025": walloon, "hagmayer_2021": {k: v for k, v in hagmayer.items() if k != "quadrats_sample"}}
+    out_json = ROOT / "results" / "fish_field_validation.json"
+    out_json.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    make_chart(walloon, hagmayer, ROOT / "docs" / "assets" / "fish_field_validation.png")
+    print(json.dumps(out, indent=2))
+
+
+if __name__ == "__main__":
+    main()

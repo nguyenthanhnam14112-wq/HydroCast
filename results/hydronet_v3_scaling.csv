@@ -1,0 +1,3 @@
+variant,base_ch,params,onnx_kb,train_time_s,best_val_total,best_val_vel_l1_px
+HydroNetV3-Tiny,16,118771,486.4,112.87,1.34778,1.3372
+HydroNetV3-Base,28,362071,1436.7,309.7,1.04684,1.03478
