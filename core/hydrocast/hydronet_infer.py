@@ -1,13 +1,15 @@
-"""Pure ONNXRuntime CPU inference wrappers for HydroNet v2, v3, v4, v5, and v6."""
+"""Pure ONNXRuntime CPU inference wrappers for HydroNet v2, v3, v4, v5, v6, and v7."""
 
 from __future__ import annotations
 
 import pathlib
+import time
 import cv2
 import numpy as np
 import onnxruntime as ort
 
 from .hydronet_v6 import compute_v6_features
+from .hydronet_v7 import compute_v7_input
 
 
 class HydroNetONNXRefiner:
@@ -275,4 +277,140 @@ class HydroNetV6ONNXRefiner:
             "pairs_processed": n_pairs,
             "cpu_fps": round(n_pairs / dt, 2),
         }
+
+
+class HydroNetV7ONNXRefiner:
+    """Native-resolution 4-channel ONNX refiner with in-graph physics/Haar stem (padded to multiple of 8)."""
+
+    def __init__(self, onnx_path: str | pathlib.Path) -> None:
+        self.onnx_path = pathlib.Path(onnx_path)
+        so = ort.SessionOptions()
+        so.log_severity_level = 3
+        self.session = ort.InferenceSession(str(self.onnx_path), sess_options=so, providers=["CPUExecutionProvider"])
+        self.input_name = self.session.get_inputs()[0].name
+
+    def refine(
+        self,
+        u_ms: np.ndarray,
+        v_ms: np.ndarray,
+        prev_frame: np.ndarray,
+        curr_frame: np.ndarray,
+        fps: float = 30.0,
+        meters_per_pixel: float = 0.015,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        h, w = u_ms.shape[:2]
+        pad_h = (8 - (h % 8)) % 8
+        pad_w = (8 - (w % 8)) % 8
+
+        scale_ms = max(float(fps) * float(meters_per_pixel), 1e-6)
+        u_px = u_ms.astype(np.float32) / scale_ms
+        v_px = v_ms.astype(np.float32) / scale_ms
+
+        x = compute_v7_input(u_px, v_px, prev_frame, curr_frame)
+        if pad_h > 0 or pad_w > 0:
+            x = np.pad(x, ((0, 0), (0, pad_h), (0, pad_w)), mode="edge")
+        x_batch = np.ascontiguousarray(x[None, :, :, :].astype(np.float32))
+
+        out = self.session.run(None, {self.input_name: x_batch})[0][0]
+        u_ref_ms = (out[0, :h, :w] * scale_ms).astype(np.float32)
+        v_ref_ms = (out[1, :h, :w] * scale_ms).astype(np.float32)
+        conf_map = np.clip(out[2, :h, :w], 0.0, 1.0).astype(np.float32)
+        return u_ref_ms, v_ref_ms, conf_map
+
+    def refine_sequence(
+        self,
+        frames: list[np.ndarray],
+        base_method: str = "dis_medium",
+        fps: float = 30.0,
+        meters_per_pixel: float = 0.015,
+        use_glare_filter: bool = False,
+        use_stabilization: bool = False,
+        max_pairs: int = 12,
+        stride: int | str = 1,
+        return_raw: bool = False,
+        estimator_instance=None,
+        static_mask: np.ndarray | None = None,
+    ) -> dict[str, object]:
+        """Single-pass per-pair optical flow + HydroNet v7 refinement with optional adaptive striding."""
+        from .optical_flow import _create_dis, estimate_flow, select_adaptive_stride
+        from .preprocess import stabilize_sequence, suppress_glare
+
+        if len(frames) < 2:
+            raise ValueError("Need at least 2 frames for refine_sequence.")
+
+        t0 = time.perf_counter()
+        work_frames = stabilize_sequence(frames, static_mask=static_mask) if use_stabilization else frames
+
+        if stride == "auto":
+            water_mask = (~static_mask) if static_mask is not None else None
+            stride_used = select_adaptive_stride(work_frames, water_mask=water_mask)
+        else:
+            stride_used = max(1, int(stride))
+            if stride_used >= len(work_frames):
+                stride_used = 1
+
+        pair_indices = [(i, i + stride_used) for i in range(0, len(work_frames) - stride_used)]
+        if len(pair_indices) > max_pairs:
+            sel = np.linspace(0, len(pair_indices) - 1, max_pairs).round().astype(int)
+            pair_indices = [pair_indices[k] for k in sel]
+        n_pairs = len(pair_indices)
+
+        dis_inst = None
+        if base_method == "dis_fast":
+            dis_inst = estimator_instance or _create_dis(cv2.DISOPTICAL_FLOW_PRESET_FAST)
+        elif base_method == "dis_medium":
+            dis_inst = estimator_instance or _create_dis(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+
+        h, w = work_frames[0].shape[:2]
+        acc_u = np.zeros((h, w), dtype=np.float64)
+        acc_v = np.zeros((h, w), dtype=np.float64)
+        acc_c = np.zeros((h, w), dtype=np.float64)
+        acc_raw_u = np.zeros((h, w), dtype=np.float64) if return_raw else None
+        acc_raw_v = np.zeros((h, w), dtype=np.float64) if return_raw else None
+
+        scale_ms = max(float(fps) * float(meters_per_pixel), 1e-6)
+        eff_fps = float(fps) / float(stride_used)
+
+        def _prep(fr: np.ndarray) -> np.ndarray:
+            g = cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY) if fr.ndim == 3 else fr
+            return suppress_glare(g) if use_glare_filter else g
+
+        prep_cache: dict[int, np.ndarray] = {}
+        for idx0, idx1 in pair_indices:
+            if idx0 not in prep_cache:
+                prep_cache[idx0] = _prep(work_frames[idx0])
+            if idx1 not in prep_cache:
+                prep_cache[idx1] = _prep(work_frames[idx1])
+            g0 = prep_cache[idx0]
+            g1 = prep_cache[idx1]
+
+            u_px, v_px = estimate_flow(g0, g1, method=base_method, dis_instance=dis_inst)
+            ur_ms, vr_ms, cm = self.refine(
+                u_px * (eff_fps * float(meters_per_pixel)),
+                v_px * (eff_fps * float(meters_per_pixel)),
+                g0,
+                g1,
+                fps=eff_fps,
+                meters_per_pixel=meters_per_pixel,
+            )
+            acc_u += ur_ms
+            acc_v += vr_ms
+            acc_c += cm
+            if return_raw and acc_raw_u is not None and acc_raw_v is not None:
+                acc_raw_u += (u_px / float(stride_used)) * scale_ms
+                acc_raw_v += (v_px / float(stride_used)) * scale_ms
+
+        dt = max(time.perf_counter() - t0, 1e-6)
+        out: dict[str, object] = {
+            "u_ms": (acc_u / n_pairs).astype(np.float32),
+            "v_ms": (acc_v / n_pairs).astype(np.float32),
+            "conf_map": (acc_c / n_pairs).astype(np.float32),
+            "pairs_processed": n_pairs,
+            "stride_used": int(stride_used),
+            "cpu_fps": round(n_pairs / dt, 2),
+        }
+        if return_raw and acc_raw_u is not None and acc_raw_v is not None:
+            out["raw_u_ms"] = (acc_raw_u / n_pairs).astype(np.float32)
+            out["raw_v_ms"] = (acc_raw_v / n_pairs).astype(np.float32)
+        return out
 

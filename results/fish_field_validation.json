@@ -1,33 +1,56 @@
 {
   "walloon_2025": {
     "dataset": "Van Driessche et al. (2026) \u2014 Zenodo 22873133 (Walloon Streams, Belgium)",
+    "velocity_alpha": 0.85,
     "n_streams": 13,
     "total_fish_individuals": 3590,
     "spearman_hsi_vs_total_fish": {
-      "rho": 0.5275,
-      "p_value": 0.064
+      "rho": 0.4341,
+      "p_value": 0.1383
     },
     "spearman_hsi_vs_trout": {
-      "rho": -0.2179,
-      "p_value": 0.4745
+      "rho": -0.1788,
+      "p_value": 0.5589
     },
-    "high_hsi_mean_fish": 383.86,
+    "null_baselines_vs_total_fish": {
+      "neg_velocity": {
+        "rho": 0.8022,
+        "p_value": 0.001
+      },
+      "pos_depth": {
+        "rho": -0.1648,
+        "p_value": 0.5905
+      }
+    },
+    "paired_bootstrap_delta_rho": {
+      "hsi_minus_neg_velocity": {
+        "delta_rho": -0.3681,
+        "ci95_lo": -0.8549,
+        "ci95_hi": -0.0335
+      },
+      "hsi_minus_pos_depth": {
+        "delta_rho": 0.5989,
+        "ci95_lo": 0.0111,
+        "ci95_hi": 1.0981
+      }
+    },
+    "high_hsi_mean_fish": 356.29,
     "high_hsi_ci95": [
-      204.3929,
-      592.2929
+      179.1893,
+      573.5714
     ],
-    "low_hsi_mean_fish": 150.5,
+    "low_hsi_mean_fish": 182.67,
     "low_hsi_ci95": [
-      97.4958,
-      204.4
+      99.9583,
+      285.0375
     ],
-    "mann_whitney_p": 0.1014,
+    "mann_whitney_p": 0.2343,
     "streams": [
       {
         "Location": "Attert",
         "vel_ms": 0.921,
         "depth_m": 0.205,
-        "hsi": 15.954000473022461,
+        "hsi": 21.270999908447266,
         "total_fish": 71.0,
         "trout_count": 12.0
       },
@@ -35,7 +58,7 @@
         "Location": "Eau Blanche II",
         "vel_ms": 0.2,
         "depth_m": 0.327,
-        "hsi": 80.70700073242188,
+        "hsi": 83.0250015258789,
         "total_fish": 174.0,
         "trout_count": 5.0
       },
@@ -43,7 +66,7 @@
         "Location": "Grande Honnelle",
         "vel_ms": 0.292,
         "depth_m": 0.314,
-        "hsi": 67.6780014038086,
+        "hsi": 72.78399658203125,
         "total_fish": 210.0,
         "trout_count": 0.0
       },
@@ -51,7 +74,7 @@
         "Location": "Hantes (Beaumont)",
         "vel_ms": 0.226,
         "depth_m": 0.153,
-        "hsi": 64.1449966430664,
+        "hsi": 58.500999450683594,
         "total_fish": 271.0,
         "trout_count": 18.0
       },
@@ -59,7 +82,7 @@
         "Location": "Hilan II",
         "vel_ms": 0.195,
         "depth_m": 0.192,
-        "hsi": 71.16400146484375,
+        "hsi": 67.12799835205078,
         "total_fish": 888.0,
         "trout_count": 1.0
       },
@@ -67,7 +90,7 @@
         "Location": "Hoyoux I",
         "vel_ms": 0.786,
         "depth_m": 0.319,
-        "hsi": 31.608999252319336,
+        "hsi": 35.90299987792969,
         "total_fish": 91.0,
         "trout_count": 12.0
       },
@@ -75,7 +98,7 @@
         "Location": "Molign\u00e9e I",
         "vel_ms": 0.129,
         "depth_m": 0.139,
-        "hsi": 68.98500061035156,
+        "hsi": 54.847999572753906,
         "total_fish": 403.0,
         "trout_count": 4.0
       },
@@ -83,7 +106,7 @@
         "Location": "Petite Honnelle",
         "vel_ms": 0.119,
         "depth_m": 0.466,
-        "hsi": 88.625,
+        "hsi": 85.74400329589844,
         "total_fish": 567.0,
         "trout_count": 0.0
       },
@@ -91,7 +114,7 @@
         "Location": "Rue de V\u00e9nalte",
         "vel_ms": 0.187,
         "depth_m": 0.364,
-        "hsi": 84.93699645996094,
+        "hsi": 87.4800033569336,
         "total_fish": 144.0,
         "trout_count": 25.0
       },
@@ -99,7 +122,7 @@
         "Location": "Ruisseau d'Oxhe",
         "vel_ms": 0.381,
         "depth_m": 0.17,
-        "hsi": 48.74599838256836,
+        "hsi": 49.696998596191406,
         "total_fish": 112.0,
         "trout_count": 20.0
       },
@@ -107,7 +130,7 @@
         "Location": "Ruisseau de Brunwirys",
         "vel_ms": 0.351,
         "depth_m": 0.497,
-        "hsi": 71.47699737548828,
+        "hsi": 75.68499755859375,
         "total_fish": 111.0,
         "trout_count": 1.0
       },
@@ -115,7 +138,7 @@
         "Location": "Rulles I (Rue du Moulin)",
         "vel_ms": 0.736,
         "depth_m": 0.563,
-        "hsi": 46.14099884033203,
+        "hsi": 46.51599884033203,
         "total_fish": 148.0,
         "trout_count": 0.0
       },
@@ -123,7 +146,7 @@
         "Location": "Vachaux (Rue des Platanes)",
         "vel_ms": 0.079,
         "depth_m": 0.368,
-        "hsi": 77.8270034790039,
+        "hsi": 75.81999969482422,
         "total_fish": 400.0,
         "trout_count": 0.0
       }
@@ -131,21 +154,44 @@
   },
   "hagmayer_2021": {
     "dataset": "Hagmayer, Furness & Pollux (2021) \u2014 Zenodo 4666547 (Microhabitat Transects)",
+    "velocity_alpha": 1.0,
     "n_quadrats": 1406,
     "spearman_hsi_vs_occurrence": {
-      "rho": 0.1748,
+      "rho": 0.137,
       "p_value": 0.0
     },
-    "top_quartile_occ_rate": 0.7926,
+    "null_baselines_vs_occurrence": {
+      "neg_velocity": {
+        "rho": 0.3626,
+        "p_value": 0.0
+      },
+      "pos_depth": {
+        "rho": -0.2319,
+        "p_value": 0.0
+      }
+    },
+    "paired_bootstrap_delta_rho": {
+      "hsi_minus_neg_velocity": {
+        "delta_rho": -0.2256,
+        "ci95_lo": -0.2754,
+        "ci95_hi": -0.1746
+      },
+      "hsi_minus_pos_depth": {
+        "delta_rho": 0.3689,
+        "ci95_lo": 0.3028,
+        "ci95_hi": 0.4349
+      }
+    },
+    "top_quartile_occ_rate": 0.7727,
     "top_quartile_ci95": [
-      0.7528,
-      0.8352
+      0.7244,
+      0.8153
     ],
-    "bottom_quartile_occ_rate": 0.5398,
+    "bottom_quartile_occ_rate": 0.6335,
     "bottom_quartile_ci95": [
-      0.4914,
-      0.5909
+      0.5795,
+      0.6818
     ],
-    "mann_whitney_p": 0.0
+    "mann_whitney_p": 5.4e-05
   }
 }

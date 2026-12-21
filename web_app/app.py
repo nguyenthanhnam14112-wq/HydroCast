@@ -1,4 +1,4 @@
-"""Interactive Streamlit Web App for HydroCast (v6.0 with Oblique Perspective Calibration & PHABSIM HSI)."""
+"""Interactive Streamlit Web App for HydroCast (v7.0 with Exact-K Perspective, HydroNet v7 & PHABSIM HSI)."""
 
 from __future__ import annotations
 
@@ -16,13 +16,14 @@ import streamlit as st
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "core"))
 
-from hydrocast.dl_models import EWaSRWaterSegmenter
+from hydrocast.dl_models import ModelSessionPool, get_model_pool
 from hydrocast.fluid_physics import compute_physics_fields, detect_eddy_and_seam_masks
 from hydrocast.habitat_score import (
     HSI_BIOLOGICAL_VALIDATION_STATUS,
     SPECIES_PROFILES,
     compute_habitat_suitability,
     extract_cast_recommendations,
+    trace_upstream_cast_path,
 )
 from hydrocast.hydronet_infer import (
     HydroNetONNXRefiner,
@@ -30,6 +31,7 @@ from hydrocast.hydronet_infer import (
     HydroNetV4ONNXRefiner,
     HydroNetV5ONNXRefiner,
     HydroNetV6ONNXRefiner,
+    HydroNetV7ONNXRefiner,
 )
 from hydrocast.optical_flow import compute_mean_velocity_field
 from hydrocast.perspective import (
@@ -47,7 +49,6 @@ from hydrocast.reach_stitcher import (
 from hydrocast.stillwater_bathymetry import (
     analyze_stillwater_habitat,
     compute_flow_confidence,
-    estimate_relative_depth_stumpf,
     estimate_turbid_depth_map,
 )
 from hydrocast.synthetic_bench import generate_synthetic_river_boulder
@@ -58,12 +59,13 @@ st.set_page_config(page_title="HydroCast — Eddy & Current-Seam AI", page_icon=
 
 
 @st.cache_resource
-def _load_hydronet_v6(model_path: str) -> HydroNetV6ONNXRefiner:
-    return HydroNetV6ONNXRefiner(model_path)
+def _get_pool() -> ModelSessionPool:
+    return get_model_pool()
 
 
-def load_video_frames(video_path: pathlib.Path, max_frames: int = 60, target_w: int = 480) -> tuple[list[np.ndarray], float]:
-    cap = cv2.VideoCapture(str(video_path))
+@st.cache_data(show_spinner=False)
+def _load_video_frames_cached(video_path_str: str, max_frames: int = 60, target_w: int = 480) -> tuple[list[np.ndarray], float]:
+    cap = cv2.VideoCapture(video_path_str)
     fps = float(cap.get(cv2.CAP_PROP_FPS)) or 25.0
     frames: list[np.ndarray] = []
     while len(frames) < max_frames:
@@ -76,6 +78,35 @@ def load_video_frames(video_path: pathlib.Path, max_frames: int = 60, target_w: 
         frames.append(fr)
     cap.release()
     return frames, fps
+
+
+@st.cache_data(show_spinner=False)
+def _load_video_bytes_cached(video_bytes: bytes, max_frames: int = 60, target_w: int = 480) -> tuple[list[np.ndarray], float]:
+    tmp_path: pathlib.Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp:
+            tmp.write(video_bytes)
+            tmp_path = pathlib.Path(tmp.name)
+        cap = cv2.VideoCapture(str(tmp_path))
+        fps = float(cap.get(cv2.CAP_PROP_FPS)) or 25.0
+        frames: list[np.ndarray] = []
+        while len(frames) < max_frames:
+            ok, fr = cap.read()
+            if not ok:
+                break
+            h, w = fr.shape[:2]
+            if w > target_w:
+                fr = cv2.resize(fr, (target_w, int(round(h * target_w / float(w)))))
+            frames.append(fr)
+        cap.release()
+        return frames, fps
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+def load_video_frames(video_path: pathlib.Path, max_frames: int = 60, target_w: int = 480) -> tuple[list[np.ndarray], float]:
+    return _load_video_frames_cached(str(video_path), max_frames=max_frames, target_w=target_w)
 
 
 def _build_animated_overlay_gif(
@@ -164,6 +195,7 @@ def main() -> None:
             flow_options = ["dis_medium", "dis_fast", "farneback", "fft_lspiv"]
         method = st.selectbox("Optical Flow Engine", flow_options, index=0)
 
+        v7_onnx = ROOT / "edge_model" / "hydronet_v7.onnx"
         v6_onnx = ROOT / "edge_model" / "hydronet_v6.onnx"
         v6_int8_onnx = ROOT / "edge_model" / "hydronet_v6_int8.onnx"
         v5_int8_onnx = ROOT / "edge_model" / "hydronet_v5_int8.onnx"
@@ -172,9 +204,21 @@ def main() -> None:
         v4_onnx = ROOT / "edge_model" / "hydronet_v4.onnx"
         v3_onnx = ROOT / "edge_model" / "hydronet_v3.onnx"
         v2_onnx = ROOT / "edge_model" / "hydronet.onnx"
-        has_hydronet = any(p.exists() for p in (v6_onnx, v6_int8_onnx, v5_int8_onnx, v5_onnx, v4_int8_onnx, v4_onnx, v3_onnx, v2_onnx))
-        hn_label = "AI Flow Refinement (HydroNet v6)" if (v6_onnx.exists() or v6_int8_onnx.exists()) else "AI Flow Refinement (HydroNet v5)"
-        use_hydronet = st.checkbox(hn_label, value=v6_onnx.exists() or v6_int8_onnx.exists(), disabled=not has_hydronet)
+        has_hydronet = any(
+            p.exists() for p in (v7_onnx, v6_onnx, v6_int8_onnx, v5_int8_onnx, v5_onnx, v4_int8_onnx, v4_onnx, v3_onnx, v2_onnx)
+        )
+        is_dl_flow = method in ("neuflow_v2", "raft")
+        if v7_onnx.exists():
+            hn_label = "AI Flow Refinement (HydroNet v7)"
+        elif v6_onnx.exists() or v6_int8_onnx.exists():
+            hn_label = "AI Flow Refinement (HydroNet v6)"
+        else:
+            hn_label = "AI Flow Refinement (HydroNet v5)"
+        use_hydronet = st.checkbox(
+            hn_label,
+            value=(v7_onnx.exists() or v6_onnx.exists()) and (not is_dl_flow),
+            disabled=(not has_hydronet) or is_dl_flow,
+        )
 
         ewasr_onnx = ROOT / "data" / "models" / "ewasr_lite_mastr1325_384x512.onnx"
         use_dl_seg = st.checkbox("AI Water/Bank Segmentation (eWaSR)", value=False, disabled=not ewasr_onnx.exists())
@@ -365,16 +409,11 @@ def main() -> None:
     elif source_mode == "Bodart 07 River (Oblique Camera)":
         frames, fps = load_video_frames(bodart_oblique_vid, max_frames=30)
     elif uploaded is not None:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp:
-            tmp.write(uploaded.read())
-            tmp_path = pathlib.Path(tmp.name)
         try:
-            frames, fps = load_video_frames(tmp_path)
+            frames, fps = _load_video_bytes_cached(uploaded.getvalue(), max_frames=60, target_w=480)
         except Exception as exc:
             st.error(f"Could not decode uploaded video ({exc}). Please try another .mp4/.avi clip.")
-            tmp_path.unlink(missing_ok=True)
             return
-        tmp_path.unlink(missing_ok=True)
     else:
         st.info("Upload a short river/stream clip or select a preset in the sidebar.")
         return
@@ -432,58 +471,82 @@ def main() -> None:
             oc1.image(cv2.cvtColor(raw_first_frame, cv2.COLOR_BGR2RGB), caption="Original Oblique View", width=half_width)
             oc2.image(cv2.cvtColor(frames[0], cv2.COLOR_BGR2RGB), caption=f"Orthorectified Top-Down ({mpp:.4f} m/px)", width=half_width)
 
+    pool = _get_pool()
     ai_obs_mask: np.ndarray | None = None
     if obs_mask is None:
         if use_dl_seg and ewasr_onnx.exists():
-            ai_obs_mask = ~EWaSRWaterSegmenter(ewasr_onnx).segment(frames[0])["water_mask"]
+            seg_res = pool.get_ewasr(ewasr_onnx).segment(frames[0], camera_view="auto", frames_for_nadir=frames)
+            ai_obs_mask = ~seg_res["water_mask"]
             obs_mask = ai_obs_mask
         else:
             obs_mask = detect_static_obstacles(frames, std_thresh=obs_std_thresh)
 
     with st.spinner("Analyzing river surface flow & locating cast targets..."):
-        vel = compute_mean_velocity_field(
-            frames, method=method, fps=fps, meters_per_pixel=mpp,
-            use_glare_filter=use_glare, use_stabilization=use_stab,
-        )
-        raw_u, raw_v = vel["u_ms"], vel["v_ms"]
-        u_ms, v_ms = raw_u, raw_v
-        display_fps = vel["cpu_fps"]
-        if use_hydronet:
-            if v6_onnx.exists() or v6_int8_onnx.exists():
-                v6_path = v6_onnx if v6_onnx.exists() else v6_int8_onnx
-                v6_res = _load_hydronet_v6(str(v6_path)).refine_sequence(
-                    frames,
-                    base_method=method,
-                    fps=fps,
-                    meters_per_pixel=mpp,
-                    use_glare_filter=use_glare,
-                    use_stabilization=use_stab,
-                    max_pairs=12,
-                )
-                u_ms, v_ms = v6_res["u_ms"], v6_res["v_ms"]
-                display_fps = v6_res["cpu_fps"]
-            elif v5_int8_onnx.exists():
-                u_ms, v_ms, _ = HydroNetV5ONNXRefiner(v5_int8_onnx).refine(
-                    u_ms, v_ms, frames[0], frames[1], fps=fps, meters_per_pixel=mpp
-                )
-            elif v5_onnx.exists():
-                u_ms, v_ms, _ = HydroNetV5ONNXRefiner(v5_onnx).refine(
-                    u_ms, v_ms, frames[0], frames[1], fps=fps, meters_per_pixel=mpp
-                )
-            elif v4_onnx.exists():
-                u_ms, v_ms, _ = HydroNetV4ONNXRefiner(v4_onnx).refine(
-                    u_ms, v_ms, frames[0], frames[1], obs_mask, fps=fps, meters_per_pixel=mpp
-                )
-            elif v4_int8_onnx.exists():
-                u_ms, v_ms, _ = HydroNetV4ONNXRefiner(v4_int8_onnx).refine(
-                    u_ms, v_ms, frames[0], frames[1], obs_mask, fps=fps, meters_per_pixel=mpp
-                )
-            elif v3_onnx.exists():
-                u_ms, v_ms, _ = HydroNetV3ONNXRefiner(v3_onnx).refine(
-                    u_ms, v_ms, frames[0], obs_mask, fps=fps, meters_per_pixel=mpp
-                )
-            elif v2_onnx.exists():
-                u_ms, v_ms, _ = HydroNetONNXRefiner(v2_onnx).refine(u_ms, v_ms, frames[0], obs_mask)
+        if use_hydronet and (not is_dl_flow) and v7_onnx.exists():
+            v7_res = pool.get_hydronet_v7(v7_onnx).refine_sequence(
+                frames,
+                base_method=method,
+                fps=fps,
+                meters_per_pixel=mpp,
+                use_glare_filter=use_glare,
+                use_stabilization=use_stab,
+                max_pairs=12,
+                return_raw=True,
+                static_mask=obs_mask,
+            )
+            raw_u, raw_v = v7_res["raw_u_ms"], v7_res["raw_v_ms"]
+            u_ms, v_ms = v7_res["u_ms"], v7_res["v_ms"]
+            display_fps = v7_res["cpu_fps"]
+        else:
+            vel = compute_mean_velocity_field(
+                frames,
+                method=method,
+                fps=fps,
+                meters_per_pixel=mpp,
+                use_glare_filter=use_glare,
+                use_stabilization=use_stab,
+                static_mask=obs_mask,
+                model_pool=pool,
+            )
+            raw_u, raw_v = vel["u_ms"], vel["v_ms"]
+            u_ms, v_ms = raw_u, raw_v
+            display_fps = vel["cpu_fps"]
+            if use_hydronet and (not is_dl_flow):
+                if v6_onnx.exists() or v6_int8_onnx.exists():
+                    v6_path = v6_onnx if v6_onnx.exists() else v6_int8_onnx
+                    v6_res = pool.get_hydronet_v6(v6_path).refine_sequence(
+                        frames,
+                        base_method=method,
+                        fps=fps,
+                        meters_per_pixel=mpp,
+                        use_glare_filter=use_glare,
+                        use_stabilization=use_stab,
+                        max_pairs=12,
+                    )
+                    u_ms, v_ms = v6_res["u_ms"], v6_res["v_ms"]
+                    display_fps = v6_res["cpu_fps"]
+                elif v5_int8_onnx.exists():
+                    u_ms, v_ms, _ = HydroNetV5ONNXRefiner(v5_int8_onnx).refine(
+                        u_ms, v_ms, frames[0], frames[1], fps=fps, meters_per_pixel=mpp
+                    )
+                elif v5_onnx.exists():
+                    u_ms, v_ms, _ = HydroNetV5ONNXRefiner(v5_onnx).refine(
+                        u_ms, v_ms, frames[0], frames[1], fps=fps, meters_per_pixel=mpp
+                    )
+                elif v4_onnx.exists():
+                    u_ms, v_ms, _ = HydroNetV4ONNXRefiner(v4_onnx).refine(
+                        u_ms, v_ms, frames[0], frames[1], obs_mask, fps=fps, meters_per_pixel=mpp
+                    )
+                elif v4_int8_onnx.exists():
+                    u_ms, v_ms, _ = HydroNetV4ONNXRefiner(v4_int8_onnx).refine(
+                        u_ms, v_ms, frames[0], frames[1], obs_mask, fps=fps, meters_per_pixel=mpp
+                    )
+                elif v3_onnx.exists():
+                    u_ms, v_ms, _ = HydroNetV3ONNXRefiner(v3_onnx).refine(
+                        u_ms, v_ms, frames[0], obs_mask, fps=fps, meters_per_pixel=mpp
+                    )
+                elif v2_onnx.exists():
+                    u_ms, v_ms, _ = HydroNetONNXRefiner(v2_onnx).refine(u_ms, v_ms, frames[0], obs_mask)
         obs_info: dict[str, object] | None = None
         if synth_depth_m is None and use_hybrid_obs:
             spd_pre = np.hypot(u_ms, v_ms)
@@ -523,12 +586,22 @@ def main() -> None:
             else:
                 wave_d, wave_c = None, 0.0
                 if (run_3dfft or clarity_key == "turbid") and len(frames) >= 8:
-                    small_d = [cv2.resize(f, (160, 120)) for f in frames[:24]]
-                    sc_d = frames[0].shape[1] / 160.0
+                    fh_d, fw_d = frames[0].shape[:2]
+                    tw_d = 160
+                    th_d = max(32, int(round(fh_d * tw_d / float(fw_d))))
+                    small_d = [cv2.resize(f, (tw_d, th_d)) for f in frames[:128]]
+                    sx_d = fw_d / float(tw_d)
+                    sy_d = fh_d / float(th_d)
                     mean_u = float(np.mean(phys["u_ms"][valid_w])) if np.any(valid_w) else 0.0
                     mean_v = float(np.mean(phys["v_ms"][valid_w])) if np.any(valid_w) else 0.0
                     wd_res = estimate_depth_wave_dispersion(
-                        small_d, mean_u, mean_v, fps=fps, meters_per_pixel=mpp * sc_d
+                        small_d,
+                        mean_u,
+                        mean_v,
+                        fps=fps,
+                        meters_per_pixel=mpp * sx_d,
+                        meters_per_pixel_y=mpp * sy_d,
+                        max_frames=128,
                     )
                     if wd_res["reliable"]:
                         wave_d = float(wd_res["est_depth_m"])
@@ -598,9 +671,18 @@ def main() -> None:
 
     if run_3dfft and len(frames) >= 8:
         with st.expander("3D-FFT Wind-Wave Separation", expanded=True):
-            small_frames = [cv2.resize(f, (160, 120)) for f in frames[:32]]
-            scale_ratio = frames[0].shape[1] / 160.0
-            fft_res = estimate_current_3dfft(small_frames, fps=fps, meters_per_pixel=mpp * scale_ratio)
+            fh_3d, fw_3d = frames[0].shape[:2]
+            tw_3d = 160
+            th_3d = max(32, int(round(fh_3d * tw_3d / float(fw_3d))))
+            small_frames = [cv2.resize(f, (tw_3d, th_3d)) for f in frames[:48]]
+            sx_3d = fw_3d / float(tw_3d)
+            sy_3d = fh_3d / float(th_3d)
+            fft_res = estimate_current_3dfft(
+                small_frames,
+                fps=fps,
+                meters_per_pixel=mpp * sx_3d,
+                meters_per_pixel_y=mpp * sy_3d,
+            )
             st.write(
                 f"**Wind-Invariant Bulk Current:** `U_x = {fft_res['u_ms']:+.3f} m/s`, "
                 f"`U_y = {fft_res['v_ms']:+.3f} m/s` | "
@@ -639,15 +721,16 @@ def main() -> None:
             pick_x = ic1.slider("Target X (px)", 8, max_x, def_x)
             pick_y = ic2.slider("Target Y (px)", 8, max_y, def_y)
 
-            path_pts = [(float(pick_x), float(pick_y))]
-            px_per_m = 1.0 / max(mpp, 1e-6)
-            dt_step = drift_s / 10.0
-            cx_f, cy_f = float(pick_x), float(pick_y)
-            for _ in range(10):
-                ix, iy = int(np.clip(round(cx_f), 0, w_fr - 1)), int(np.clip(round(cy_f), 0, h_fr - 1))
-                cx_f = float(np.clip(cx_f - phys["u_ms"][iy, ix] * dt_step * px_per_m, 2, w_fr - 3))
-                cy_f = float(np.clip(cy_f - phys["v_ms"][iy, ix] * dt_step * px_per_m, 2, w_fr - 3))
-                path_pts.append((cx_f, cy_f))
+            path_pts = trace_upstream_cast_path(
+                target_x=float(pick_x),
+                target_y=float(pick_y),
+                u_ms=phys["u_ms"],
+                v_ms=phys["v_ms"],
+                obstacle_mask=obs_mask,
+                drift_time_s=drift_s,
+                meters_per_pixel=mpp,
+                n_steps=12,
+            )
 
             stream_vis = overlay_bgr.copy()
             for a, b in zip(path_pts[:-1], path_pts[1:]):
@@ -718,11 +801,7 @@ def main() -> None:
                 seg_inputs = generate_synthetic_long_reach(num_segments=3)
             elif reach_files:
                 for idx_f, rf in enumerate(reach_files[:5], start=1):
-                    with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp_r:
-                        tmp_r.write(rf.read())
-                        tmp_r_path = pathlib.Path(tmp_r.name)
-                    s_frames, s_fps = load_video_frames(tmp_r_path, max_frames=24, target_w=360)
-                    tmp_r_path.unlink(missing_ok=True)
+                    s_frames, s_fps = _load_video_bytes_cached(rf.getvalue(), max_frames=24, target_w=360)
                     if len(s_frames) >= 2:
                         seg_inputs.append({"label": f"Reach {idx_f}: {rf.name[:18]}", "frames": s_frames, "fps": s_fps, "meters_per_pixel": mpp})
 
@@ -736,9 +815,26 @@ def main() -> None:
                     sf = seg["frames"]
                     sfps = float(seg["fps"])
                     smpp = float(seg.get("meters_per_pixel", mpp))
-                    svel = compute_mean_velocity_field(
-                        sf, method=method, fps=sfps, meters_per_pixel=smpp, use_glare_filter=use_glare, use_stabilization=use_stab
-                    )
+                    if use_hydronet and (not is_dl_flow) and v7_onnx.exists():
+                        svel = pool.get_hydronet_v7(v7_onnx).refine_sequence(
+                            sf,
+                            base_method=method,
+                            fps=sfps,
+                            meters_per_pixel=smpp,
+                            use_glare_filter=use_glare,
+                            use_stabilization=use_stab,
+                            max_pairs=10,
+                        )
+                    else:
+                        svel = compute_mean_velocity_field(
+                            sf,
+                            method=method,
+                            fps=sfps,
+                            meters_per_pixel=smpp,
+                            use_glare_filter=use_glare,
+                            use_stabilization=use_stab,
+                            model_pool=pool,
+                        )
                     su, sv = svel["u_ms"], svel["v_ms"]
                     sobs = seg.get("obstacle_mask")
                     if sobs is None:

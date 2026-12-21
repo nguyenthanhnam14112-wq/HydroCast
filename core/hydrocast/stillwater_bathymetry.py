@@ -225,32 +225,56 @@ def estimate_turbid_depth_map(
             "is_turbid_or_shadowed": False,
             "shadow_pct": shadow_pct,
             "anchor_depth_m": round(float(mean_depth_m), 2),
+            "depth_reliability": "medium_stumpf_clear",
             "note": "Clear water detected: using Stumpf RGB (blue/green ratio) for relative depth.",
         }
 
     use_wave_anchor = wave_depth_m is not None and wave_confidence >= 0.12
     anchor_depth = float(wave_depth_m) if use_wave_anchor else float(mean_depth_m)
 
-    # Manning hydraulic depth inversion in free-flowing water: h ~ (V / V_med)^(3/2)
     valid_speeds = speed_ms[valid & (~eddy_mask)]
     med_spd = float(np.median(valid_speeds)) if valid_speeds.size > 0 else 0.3
+    mean_spd = float(np.mean(valid_speeds)) if valid_speeds.size > 0 else 0.3
+    std_spd = float(np.std(valid_speeds)) if valid_speeds.size > 0 else 0.0
+    vel_cv = std_spd / max(mean_spd, 1e-3)
     med_spd = max(med_spd, 0.08)
 
-    rel_vel = np.clip(speed_ms / med_spd, 0.25, 1.55)
-    manning_factor = np.clip(rel_vel ** 1.5, 0.45, 1.65)
+    eddy_smooth = cv2.GaussianBlur(eddy_mask.astype(np.float32), (0, 0), 4.0)
+
+    # Riffle-regime guard: in riffle-pool reaches (high spatial velocity CV > 0.45),
+    # fast riffles are shallower than slow pools so Manning h ~ V^(3/2) has the WRONG SIGN.
+    if vel_cv > 0.45:
+        depth_map = np.full((h, w), anchor_depth, dtype=np.float32) + (0.20 * anchor_depth) * eddy_smooth
+        depth_map = np.where(valid, np.clip(depth_map, 0.15, 4.50), 0.0).astype(np.float32)
+        return {
+            "depth_map_m": depth_map,
+            "method_used": "constant_anchor_riffle_guard",
+            "is_turbid_or_shadowed": True,
+            "shadow_pct": shadow_pct,
+            "anchor_depth_m": round(anchor_depth, 2),
+            "depth_reliability": "low_riffle_guard",
+            "note": (
+                f"Riffle-pool regime detected (velocity CV={vel_cv:.2f} > 0.45): disabled Manning "
+                f"velocity-to-depth inversion to prevent sign inversion; anchored at {anchor_depth:.2f}m."
+            ),
+        }
+
+    # Smooth-channel damped relative Manning cue (exponent 0.65, shrinkage 0.35 toward anchor)
+    rel_vel = np.clip(speed_ms / med_spd, 0.35, 1.50)
+    manning_factor = 1.0 + 0.35 * ((rel_vel ** 0.65) - 1.0)
     manning_factor = cv2.GaussianBlur(manning_factor.astype(np.float32), (0, 0), 5.0)
     depth_map = anchor_depth * manning_factor
 
-    # Scour-pool bonus inside boulder wake eddies (turbulent scour carves deeper pockets behind rocks)
-    eddy_smooth = cv2.GaussianBlur(eddy_mask.astype(np.float32), (0, 0), 4.0)
-    depth_map = depth_map + (0.28 * anchor_depth) * eddy_smooth
+    # Scour-pool bonus inside boulder wake eddies
+    depth_map = depth_map + (0.25 * anchor_depth) * eddy_smooth
     depth_map = np.where(valid, np.clip(depth_map, 0.15, 4.50), 0.0).astype(np.float32)
 
     method_tag = "wave_3dfft_plus_manning" if use_wave_anchor else "manning_scour_turbid"
+    reliability = "medium_wave_manning" if use_wave_anchor else "low_manning_heuristic"
     note = (
-        f"Turbid/shadowed water (shadow={shadow_pct:.1f}%): anchored via 3D-FFT waves ({anchor_depth:.2f}m) + Manning & boulder scour pools."
+        f"Turbid/shadowed water (shadow={shadow_pct:.1f}%): anchored via 3D-FFT waves ({anchor_depth:.2f}m) + damped Manning & boulder scour pools."
         if use_wave_anchor
-        else f"Turbid/shadowed water (shadow={shadow_pct:.1f}%): estimated via Manning velocity inversion + boulder scour pools around {anchor_depth:.2f}m."
+        else f"Turbid/shadowed water (shadow={shadow_pct:.1f}%): damped Manning relative cue + boulder scour pools around {anchor_depth:.2f}m."
     )
     return {
         "depth_map_m": depth_map,
@@ -258,5 +282,6 @@ def estimate_turbid_depth_map(
         "is_turbid_or_shadowed": True,
         "shadow_pct": shadow_pct,
         "anchor_depth_m": round(anchor_depth, 2),
+        "depth_reliability": reliability,
         "note": note,
     }

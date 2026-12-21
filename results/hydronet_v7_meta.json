@@ -1,0 +1,40 @@
+{
+  "model": "HydroNetV7",
+  "params": 127491,
+  "epochs": 40,
+  "batch_size": 16,
+  "train_time_s": 464.59,
+  "best_val_epe_px": 0.3902,
+  "counts": {
+    "bodart_gt_train": 220,
+    "bodart_gt_val": 48,
+    "syn_train": 200,
+    "syn_val": 30,
+    "syn_locked_test": 20,
+    "real_train": 40
+  },
+  "onnx_parity": {
+    "onnx_path": "D:\\New folder (2)\\HydroCast\\edge_model\\hydronet_v7.onnx",
+    "size_kb": 532.8,
+    "bn_node_count": 0,
+    "max_abs_diff_by_shape": {
+      "160x256": 4.2e-07,
+      "272x480": 4.8e-07,
+      "320x480": 4.8e-07
+    },
+    "max_abs_diff_overall": 4.8e-07,
+    "cpu_latency_272x480_ms": 478.65,
+    "cpu_fps_272x480": 2.09,
+    "within_latency_budget": false,
+    "metadata_props": {
+      "model": "HydroNetV7",
+      "version": "7.1-A_EPE_Static",
+      "params": "127491",
+      "input_channels": "4",
+      "output_channels": "3",
+      "best_val_epe_px": "0.3902",
+      "train_samples": "460",
+      "val_samples": "78"
+    }
+  }
+}

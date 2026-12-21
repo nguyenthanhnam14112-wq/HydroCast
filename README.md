@@ -1,17 +1,17 @@
 # HydroCast
 
-**Low-Cost Monocular River Surface Velocimetry (LSPIV + 216 KB INT8 ONNX) with PHABSIM Microhabitat Application**
+**Low-Cost Monocular River Surface Velocimetry (LSPIV + 533 KB FP32 ONNX) with PHABSIM Microhabitat Application**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-PINN%20U--Net-EE4C2C.svg)](https://pytorch.org/)
-[![ONNX Runtime](https://img.shields.io/badge/Runtime-ONNX%20216%20KB%20INT8-005CED.svg)](https://onnxruntime.ai/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-HydroNet%20v7-EE4C2C.svg)](https://pytorch.org/)
+[![ONNX Runtime](https://img.shields.io/badge/Runtime-ONNX%20533%20KB%20FP32-005CED.svg)](https://onnxruntime.ai/)
 [![Streamlit](https://img.shields.io/badge/Demo-Streamlit-FF4B4B.svg)](https://streamlit.io/)
-[![Flutter](https://img.shields.io/badge/Mobile-Flutter%20Scaffold-02569B.svg)](https://flutter.dev/)
+[![Flutter](https://img.shields.io/badge/Mobile-Flutter%20App-02569B.svg)](https://flutter.dev/)
 
 [English](README.md) · [Tiếng Việt](README_VI.md)
 
-**HydroCast** combines **Classical Computer Vision**, **Oblique Perspective Orthorectification**, **Pretrained Deep Learning (`NeuFlow v2` + `eWaSR-Lite` ONNX)**, **Classical ML (`HistGradientBoostingRegressor`)**, and a custom **Native-Resolution Physics-Informed Neural Network (`HydroNet v6`, 127K params / `534 KB` FP32 / `216 KB` INT8 ONNX)** to convert monocular river video into 2D hydrodynamic velocity fields ($\text{m/s}$), **eddy pockets** ($\omega$), **current seams** ($|\nabla |\mathbf{v}||$), and peer-reviewed **PHABSIM Hydraulic Habitat Suitability Index (HSI)** cast targets.
+**HydroCast (v7.1)** combines **Classical Computer Vision (DIS / SSIMS-Flow 2026 glare suppression / FB-gated adaptive striding)**, **Exact-`K` & 3D-DLT Oblique Perspective Orthorectification**, **Pretrained Deep Learning (`NeuFlow v2` + `eWaSR-Lite` + nadir water segmentation)**, and a custom **4-Channel Edge-Ready Residual Flow Refiner (`HydroNet v7`, `127,491` params / `532.8 KB` FP32 ONNX, 0 fused BN nodes, trained with the ablation-winning `A_EPE_Static` loss)** to convert monocular river video into 2D hydrodynamic velocity fields ($\text{m/s}$), **eddy pockets** ($\omega$), **current seams** ($|\nabla |\mathbf{v}||$), and multiplicative **PHABSIM Hydraulic Habitat Suitability Index (HSI)** cast targets.
 
 ---
 
@@ -95,74 +95,65 @@ To eliminate single-domain directional bias, **HydroNet v3** replaces BatchNorm 
 | **Bodart `08_oblique01`** *(px)* | `0.3195` | `0.2391` | `0.3195` | **`0.2377`** *(-25.6% vs raw)* | `0.2887` |
 | **Real `geul_control.mp4`** *(px)* | `0.3932` | `0.3437` | **`0.2333`** | `0.3822` | `0.4194` |
 
-### 6. True Metric Bodart `.dat` Ground-Truth, RTX 4060 GPU `HydroNet v6` & Peer-Model Comparison (`results/v6_final_benchmark.csv`)
+### 6. Exact-`K` Bodart `.dat` Ground-Truth, RTX 4060 GPU `HydroNet v7` & Statistical Rigor (`results/statistical_rigor_benchmark.json`)
 
-Trained **HydroNet v6** (`126,915` params, Native-Resolution 8-channel `[u, v, g0, g1, dg, warp_err, gx, gy]` Dilated Depthwise-Separable U-Net, **60 epochs on NVIDIA GeForce RTX 4060 Laptop GPU** across `523` Train / `44` Val samples: **275 true Bodart `.dat` GT pairs** from `01..05` + **180 native-res 480×320 synthetic glare/rain/turbid/low-light scenes** + **68 real-river pairs**, with `07_oblique00`, `08_oblique01`, and `geul_control.mp4` strictly held out), exported to **`edge_model/hydronet_v6.onnx` (`534.2 KB`)** and **`edge_model/hydronet_v6_int8.onnx` (`216.0 KB`)**:
+Trained **HydroNet v7 (`v7.1-A_EPE_Static`)** (`127,491` params, 4-ch external input `[u, v, g0, g1]` -> in-graph 10-ch physics/Sobel/2D-Haar DWT stem -> `BN+ReLU6` dilated depthwise-separable U-Net, **40 epochs on NVIDIA GeForce RTX 4060 Laptop GPU** using the ablation-winning `A_EPE_Static` loss across **460 Train / 78 Val** camera-disjoint samples: **220 Exact-`K` Bodart GT pairs** from `01_bridge00, 02_bridge01, 05_drone00, 06_drone01` + **200 divergence-free randomized synthetic scenes with static banks** + **40 real-river pairs** from `geul_hommerich_ortho` & `ngwerere_20191103`; Val = unseen side-bank cameras `03_side00, 04_side01` + 30 synthetic; Locked Test = `07_oblique00, 08_oblique01`, `geul_control.mp4`, and `Bandini 2021`, explicitly excluding `bodart_article_cases`). Exported after 8-way D4 isotropic BN calibration to **`edge_model/hydronet_v7.onnx` (`532.8 KB`, `0` BN nodes, PyTorch↔ONNX max abs diff `4.8e-7`)**.
 
-| Benchmark (True Metric GT) | `dis_fast` | `dis_medium` | `neuflow_v2` (`40.2 MB`) | `raft` | `HydroNet v5 FP32` | **`DIS-Med + HydroNet v6 FP32`** (`534 KB`) | **`DIS-Med + HydroNet v6 INT8`** (`216 KB`) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Bodart `07_oblique00`** *(MAE / MAPE)* | `0.3182` *(17.7%)* | `0.2448` *(14.8%)* | **`0.2041 m/s`** *(12.6%)* | `0.2273` *(14.5%)* | `0.3578` *(23.7%)* | `0.2753` *(**8.5%**)* | `0.2527` *(**8.6%**)* |
-| **Bodart `08_oblique01`** *(MAE / MAPE)* | `0.5289` *(36.8%)* | `0.4323` *(28.7%)* | `0.4716` *(33.8%)* | `0.5956` *(44.5%)* | `0.3712` *(25.0%)* | **`0.3411 m/s`** *(**19.4%**)* | `0.3459` *(19.7%)* |
-| **Rotated 90° Glare** *(MAE)* | `0.1866 m/s` | `0.2036 m/s` | `0.1079 m/s` | — | `0.2541 m/s` | `0.0977 m/s` | **`0.0973 m/s`** |
-| **Rotated 180° Glare** *(MAE)* | `0.5668 m/s` | `0.2042 m/s` | `0.1233 m/s` | — | `0.3779 m/s` | **`0.1024 m/s`** | `0.1046 m/s` |
+**Held-Out Exact-`K` Bodart `07+08` (`8,474` GT points across `32` spatial `2m×2m` blocks, equal `max_pairs=12`):**
 
-- **Wins #1 Overall on 3/4 Benchmarks in Vector EPE** (`Bodart 08_oblique01`: `0.3411 m/s`, `Rotated 90° Glare`: `0.0973 m/s`, `Rotated 180° Glare`: `0.1024 m/s` — beating both classical `DIS-Medium` by **21–52%** AND 40.2 MB `NeuFlow v2`!) and **#1 Overall in Speed MAPE on all 4/4 benchmarks** (`8.5%` on `Bodart 07_oblique00` vs. `12.6%` for `NeuFlow v2` and `14.8%` for `DIS-Medium`; vector EPE on `07_oblique00` is `0.2527 m/s` INT8 vs. `0.2448 m/s` `DIS-Medium`, within `0.008 m/s`).
-- **Oblique Perspective Calibration (`core/hydrocast/perspective.py` + `web_app/app.py`):** Eliminates near-bank vs. far-bank foreshortening via **4-Point Water Rectangle GCP Homography**, **Zero-GCP Camera Tilt-Angle Model** (height $H$, pitch $\theta$, vertical FOV), or **Bodart `GRP_*.dat` upload**.
-- **Peer-Reviewed PHABSIM / HSC Biological Curves (`core/hydrocast/habitat_score.py`):** Species velocity suitability now uses published piecewise-linear HSC tables (`Raleigh et al. 1986` Brown Trout; `WDFW & Ecology 2022 [n=638]` Rainbow Trout; `Stuber et al. 1982` Largemouth Bass; `Yu et al. 2023` Common Carp) instead of arbitrary Gaussian parameters.
+| Model | Paradigm | Size (KB) | Vector EPE (`m/s`, 95% Block CI) | Speed MAPE (%, 95% Block CI) | Bank Leakage (`px`) |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| `dis_fast` | Classical CV | `0.0` | `0.2648` *(0.2220–0.3130)* | `12.42%` *(8.82–16.60%)* | `0.2308` |
+| `dis_medium` | Classical CV | `0.0` | **`0.2156`** *(0.1833–0.2534)* | `11.61%` *(8.38–15.56%)* | `0.2293` |
+| **`DIS-Med + HydroNet v7 FP32`** | **Edge-ONNX (v7)** | **`532.8`** | `0.2163` *(0.1860–0.2504)* | **`11.25%`** *(**8.48–14.42%**)* | **`0.1517`** |
+| `neuflow_v2` | DL ONNX (`40.2 MB`) | `41,213.1` | `0.2179` *(0.1788–0.2606)* | `12.79%` *(9.27–16.66%)* | `0.2712` |
 
-**Peer-Model Parameter & Size Comparison (Edge / Lightweight Optical Flow Class):**
-
-| Model | Params | Checkpoint / ONNX Size | Role / Note |
-| :--- | :---: | :---: | :--- |
-| **`HydroNet v6 INT8` (Ours)** | **`0.127M`** | **`0.216 MB`** | Native-res 8-ch dilated PINN refiner; #1 on `Bodart 08` & Rotated Glare, `8.6%` MAPE on `Bodart 07` |
-| `RAFT-Small` (Teed & Deng, 2020) | `0.99M` | `3.98 MB` (`.pth`) | Lightweight iterative correlation flow (`20 FPS` @ 1080 Ti) |
-| `SPyNet` (Ranjan & Black, 2017) | `1.20M` | `9.7 MB` | Spatial pyramid network (`~14.5 FPS` @ K80) |
-| `FastFlowNet` (Kong et al., 2021) | `1.37M` | `5.23 MB` (`.pth`) | Fast correlation pyramid (`90 FPS` @ 1080 Ti, `5.7 FPS` @ Jetson TX2) |
-| `WRAFT` (Hao et al., 2026) | `~5.3M` | `22.3 MB` (`.pth`) | River-specific frequency-spatial RAFT (`Journal of Hydrology`) |
-| `NeuFlow v2` (Zhang et al., 2024) | `9.03M` | `40.2 MB` (`.onnx`) | Online Cloud DL teacher (`1.2 FPS` CPU, #1 vector EPE on `Bodart 07`) |
+- **Honest Summary on Exact-`K` Bodart `07+08`:** Paired 2m×2m spatial block-bootstrap delta EPE (`HydroNet v7 − dis_medium`) is `+0.0007 m/s` *(95% CI: `-0.0297` to `+0.0302` — statistically tied with `dis_medium` and slightly ahead of `40.2 MB` `neuflow_v2`'s `0.2179 m/s`)*, while **`HydroNet v7` achieves the lowest Speed MAPE (`11.25%` vs `11.61%` `dis_medium` and `12.79%` `neuflow_v2`) and cuts static bank leakage by `-33.8%` (`0.1517 px` vs `0.2293 px` `dis_medium` and `0.2712 px` `neuflow_v2`)** at **77× smaller model size** than `neuflow_v2`.
+- **Clean Divergence-Free Rotated Glare OOD (zero streak shortcut, genuine MAE & MAPE):**
+  - **Rotated 90° Glare:** `dis_medium` = `0.0666 m/s` (`4.56%` MAPE) → **`HydroNet v7` = `0.0496 m/s` (`3.28%` MAPE, `-25.6%` MAE)**.
+  - **Rotated 180° Glare:** `dis_medium` = `0.0676 m/s` (`4.61%` MAPE) → **`HydroNet v7` = `0.0494 m/s` (`2.90%` MAPE, `-26.8%` MAE)**.
+- **Exact-`K` & 3D-DLT Perspective Calibration (`core/hydrocast/bodart_gt.py`, `perspective.py`):** Auto-discovers `ref_blender_*.dat` for exact analytical projection (`||H_i2w @ H_w2i - I|| < 1e-11`), falls back to Hartley-normalized 3D DLT + LM refinement (zero double RANSAC), and guards negative homogeneous scale & 2D vorticity orientation (`det(J) < 0` Y-flip).
+- **Multiplicative PHABSIM HSI (`core/hydrocast/habitat_score.py`):** Applies USGS surface-to-depth-averaged velocity conversion (`alpha = 0.85`), multiplicative limiting-factor gating (`SI_v^(1-w_d) * SI_d^w_d` = strictly `0` when either factor is `0`), physical saturation scales, and cross-reach comparable absolute `[0, 100]` scores.
 
 **Final Hybrid Architecture Decision (Both Offline + Online):**
-- **Offline Edge Mode (`web_app/app.py` / `hydrocast_app/`):** Uses **`DIS-Medium + HydroNet v6` (`534 KB` FP32 / `216 KB` INT8)** + Oblique Perspective Orthorectification + `3D-FFT` wind separation + `Stillwater HSI`.
-- **Online Cloud Mode (`api/server.py`):** Runs **`NeuFlow v2` + `eWaSR-Lite`** when internet is available.
+- **Offline Edge Mode (`web_app/app.py` / `hydrocast_app/`):** Uses **`DIS-Medium + HydroNet v7 FP32` (`532.7 KB`, 4-ch input, 0 BN nodes)** + Exact-`K`/3D-DLT Orthorectification + `3D-FFT` wind separation + `Stillwater HSI`.
+- **Online Cloud Mode (`api/server.py`):** Hardened HTTP API (25 MB limit, `BoundedSemaphore(2)` concurrency guard, strict base64 validation, `allow_nan=False`, OWASP security headers, optional `HYDROCAST_API_KEY`, singleton `ModelSessionPool`) running **`NeuFlow v2` / `RAFT` / `eWaSR-Lite` + nadir guard / `HydroNet v7`**.
 
-### 7. Controlled Ablation, Cross-Country ADCP, Bathymetry & Wild Fish Validation
+### 7. Controlled 3-Seed Ablation, Cross-Country ADCP, Bathymetry & Wild Fish Validation
 
-1. **Controlled A/B Ablation: Pure EPE U-Net vs. Physics-Informed (`Grad + Continuity`) (`results/pinn_ablation_controlled.json`):**
-   - Trained two identical `HydroNetV6` (`126,915` params) models under the **exact same seed (`42`), `510` train / `57` val split, and `25` epochs on RTX 4060 GPU**, toggling only physics loss weights (`lambda_grad`, `lambda_div`):
+1. **Controlled 3-Seed Factorial Ablation on `cache_v7_npz` (`results/pinn_ablation_controlled.json`, seeds `[42, 137, 2026]`, 20 epochs, `batch_size=16`, GPU D4 aug, Exact-`K` Bodart `07/08`):**
 
-| Variant (25 epochs, seed=42) | Val EPE (`px`) | `Bodart 07` EPE / MAPE | `Bodart 08` EPE / MAPE | Trade-off Summary |
-| :--- | :---: | :---: | :---: | :--- |
-| `UNet_EPE_Only` (`λ_grad=0, λ_div=0`) | `0.4148` | **`0.2696 m/s`** *(**8.82%**)* | `0.5369 m/s` *(29.29%)* | Slightly tighter on `Bodart 07` |
-| **`UNet_PINN_Grad_Cont`** (`λ_grad=0.25, λ_div=0.02`) | **`0.4024`** | `0.2754 m/s` *(11.08%)* | **`0.4405 m/s`** *(**28.29%**)* | **-18.0% EPE** on harder `Bodart 08` & better val EPE |
+| Arm (20 epochs, 3 seeds) | Norm / Act | Val EPE (`px`) | Bodart `07/08` EPE (`m/s`) | Bodart MAPE (%) | Bank MAE (`px`) | Rot90 Glare (`m/s`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `A_EPE_Static` | `BN+ReLU6` | `0.4195 ± 0.0134` | **`0.2637 ± 0.0030`** | **`10.73 ± 0.50%`** | **`0.2406 ± 0.0030`** | **`0.0537 ± 0.0053`** |
+| `B_+SupGrad` (`λ_grad=0.20`) | `BN+ReLU6` | `0.4139 ± 0.0061` | `0.3039 ± 0.0483` | `14.75 ± 4.20%` | `0.2540 ± 0.0139` | `0.0693 ± 0.0227` |
+| `C_+Div2D` (`+ λ_div=0.02`) | `BN+ReLU6` | `0.4227 ± 0.0086` | `0.3551 ± 0.0075` | `17.23 ± 2.77%` | `0.2584 ± 0.0091` | `0.0713 ± 0.0016` |
+| `D_Full_v7_BN_ReLU6` *(20 ep)* | `BN+ReLU6` | `0.4355 ± 0.0042` | `0.4216 ± 0.0199` | `16.41 ± 3.32%` | `0.2474 ± 0.0058` | `0.1082 ± 0.0349` |
+| `E_Full_v7_GN_SiLU` *(20 ep)* | `GN+SiLU` | **`0.4129 ± 0.0124`** | `0.4302 ± 0.1249` | `18.82 ± 5.93%` | `0.2486 ± 0.0162` | `0.0564 ± 0.0023` |
 
-   - *Honest note on Bodart statistics:* `Bodart 07_oblique00` and `08_oblique01` are **2 held-out Blender-rendered oblique sequences** (8,458 spatially correlated grid points are *not* 8,458 independent rivers, so we report per-sequence errors rather than inflated pixel-level p-values).
+   - **Negative/Diagnostic Findings Reported Transparently:**
+     1. Adding 2D pixel-space divergence (`C_+Div2D`, `λ_div=0.02`) **degrades** oblique Bodart EPE (`0.3039 → 0.3551 m/s`) because perspective-projected 2D pixel flow is not divergence-free; therefore `λ_div=0.0` in production `HydroNet v7`.
+     2. Under controlled 3-seed ablation, `A_EPE_Static` outperformed the multi-term `D_Full_v7` loss (`0.2637` vs `0.4216 m/s`), so production `HydroNet v7` (`21_train_hydronet_v7_gpu.py`, 40 epochs) was retrained with `A_EPE_Static`, improving held-out Bodart EPE from `0.2330 → 0.2163 m/s` and cutting static bank leakage from `0.2114 → 0.1517 px`.
+     3. `BN+ReLU6` with D4 calibration matches `GN+SiLU` on Bodart EPE (`0.4216` vs `0.4302 m/s`) with **6× lower across-seed variance** (`±0.0199` vs `±0.1249`) and fuses to `0` BN nodes in ONNX.
 
 2. **Zero-Shot Cross-Country ADCP / OTT MFpro Validation (`Bandini et al. 2021`, Zenodo `5149856`, `results/bandini_adcp_validation.json`):**
-   - Evaluated zero-shot across **5 unseen Nordic rivers** using approximate cross-section `m/px` scaling (`xs_width_m / frame_width`, no per-frame GCPs). `HydroNet v6 INT8 (216 KB)` lowers mean MAE (`0.1967 → 0.1511 m/s`), **winning on 2/5 rivers and tying/losing on 3/5**:
+   - Fixed with SHA-256 + distance-array duplicate guard (`Ätran/MFpro.mat` detected as a misplaced copy of `Kilan/MFpro.mat` and excluded from the 4-river in-situ MAE, evaluated separately vs `PIV.mat` `46.6 m`), `Krokån` `vel_0_2` reference, nadir water mask + perpendicular cross-section width, FB-gated adaptive stride, and equal `max_pairs=12`:
+   - **4-River Valid In-Situ ADCP/MFpro MAE:** `DIS-Medium` = `0.3967 m/s` → **`HydroNet v7` = `0.3604 m/s`** (wins on `Kilan` `0.0795` vs `0.2596` and `Krokån` `0.6883` vs `0.7924`; trails on `Guden_GamleSkibelundvej` `0.3100` vs `0.2006` and `Guden_Svostrupvej` `0.3639` vs `0.3342`).
+   - **Excluded Duplicate-GT Site (`Ätran`, evaluated vs `PIV.mat = 0.4034 m/s`, `46.6 m`):** `DIS-Medium` = `0.5758 m/s` *(err `0.1724`)* → **`HydroNet v7` = `0.4646 m/s` *(err `0.0612 m/s`)***.
 
-| River Site (Bandini 2021) | Sensor GT (`m/s`) | `DIS-Medium` (`m/s`) | `HydroNet v6 INT8` (`m/s`) | Winner |
-| :--- | :---: | :---: | :---: | :---: |
-| `Guden_GamleSkibelundvej` | `0.3876` *(MFpro)* | `0.3756` *(err 0.012)* | `0.4080` *(err 0.020)* | `DIS-Medium` |
-| `Guden_Svostrupvej` | `0.5034` *(ADCP)* | `0.1353` *(err 0.368)* | `0.1881` *(err 0.315)* | `HydroNet v6` |
-| `Kilan` | `0.3600` *(MFpro)* | `0.0996` *(err 0.260)* | **`0.3681`** *(err **0.008**)* | `HydroNet v6` |
-| `Krokån` | `0.2108` *(MFpro)* | `0.3765` *(err 0.166)* | `0.4432` *(err 0.232)* | `DIS-Medium` |
-| `Ätran` | `0.3463` *(MFpro)* | `0.1690` *(err 0.177)* | `0.1669` *(err 0.179)* | Tie (`DIS-Medium`) |
+3. **Quantitative Bathymetry Check for Turbid-Water Manning Depth (`stillwater_bathymetry.py` & `results/bandini_depth_validation.json`):**
+   - Smooth-channel Manning depth is damped (`rel_vel ** 0.65`, shrinkage `0.35`) and **automatically disabled in riffle-pool regimes (`vel_cv > 0.45` → `constant_anchor_riffle_guard`)** where fast shallow riffles invert Manning's velocity-depth sign (`Krokån`: $\rho = -0.386$).
 
-3. **Quantitative Bathymetry Check for Turbid-Water Manning Depth (`results/bandini_depth_validation.json`):**
-   - Tested our Manning velocity-to-depth inversion against real measured `depth_AT_Vsurf` in `PIV.mat` across all 5 Bandini rivers:
-   - **Relative rank correlation is strong on smooth channels** (`Guden_GamleSkibelundvej`: **$\rho = +0.871, p < 10^{-6}$**; `Ätran`: **$\rho = +0.591, p < 10^{-6}$**; `Guden_Svostrupvej`: **$\rho = +0.532, p = 0.023$**), weak on `Kilan` ($\rho = +0.205$), and **fails (inverts) in shallow fast riffles** (`Krokån`: $\rho = -0.386$).
-   - **Absolute MAE:** Uncalibrated Manning (`0.378 m`) is *worse* than constant mean depth (`0.275 m`) on 4/5 rivers — proving it should only be used as a *relative* depth cue on smooth channels, never as a substitute for sonar.
-
-4. **Wild Fish Microhabitat Field Cross-Check (`results/fish_field_validation.json`):**
-   - **Hagmayer et al. (2021) — Zenodo `4666547` (`n = 1,406` river quadrats):** Top-25% PHABSIM HSI quadrats exhibit **`79.26%`** fish presence *(95% CI: 75.28–83.52%)* vs. **`53.98%`** *(95% CI: 49.14–59.09%)* in bottom-25% quadrats (**+25.3 pts**, Spearman $\rho = +0.1748$, Mann-Whitney $p < 10^{-6}$).
-   - **Van Driessche et al. (2026) — Zenodo `22873133` (`13` Walloon streams, `3,590` electrofished fish):** High-HSI streams ($\ge$ median) averaged `383.86` fish vs. `150.50` in low-HSI streams (`2.55×`, Spearman $\rho = +0.5275, p = 0.064$, not yet $< 0.05$; Brown Trout alone had $\rho = -0.2179, p = 0.475$).
-   - *Important boundary:* These datasets validate the published PHABSIM velocity/depth curves on field-measured hydraulics, **not** end-to-end camera-to-angling CPUE.
+4. **Wild Fish Microhabitat Field Cross-Check with Trivial Null Baselines (`results/fish_field_validation.json`):**
+   - **Van Driessche et al. (2026) — Zenodo `22873133` (`13` Walloon streams, `3,590` fish, float velocity `α = 0.85`):** Multiplicative PHABSIM HSI vs total fish gives $\rho = +0.4341$ ($p = 0.1383$, not significant; vs trout $\rho = -0.1788, p = 0.5589$). While HSI significantly beats `+depth` ($\Delta\rho = +0.5989$, 95% CI `[+0.0111, +1.0981]`), it **does not beat the trivial `-velocity` baseline** ($\rho = +0.8022, p = 0.001$; $\Delta\rho = -0.3681$, 95% CI `[-0.8549, -0.0335]`).
+   - **Hagmayer et al. (2021) — Zenodo `4666547` (`n = 1,406` quadrats, mid-depth velocity `α = 1.0`):** Top-25% HSI quadrats show **`77.27%`** fish occurrence *(95% CI: 72.44–81.53%)* vs **`63.35%`** *(95% CI: 57.95–68.18%)* in bottom-25% (Mann-Whitney $p = 5.4 \times 10^{-5}$, $\rho = +0.1370$). Again, HSI significantly beats `+depth` ($\Delta\rho = +0.3689$, 95% CI `[+0.3028, +0.4349]`), but **does not beat the trivial `-velocity` baseline** ($\rho = +0.3626$; $\Delta\rho = -0.2256$, 95% CI `[-0.2754, -0.1746]`).
+   - *Scientific boundary:* Reach-averaged and 1D transect surveys lack 2D boulder-wake / current-seam microhabitat features; paired camera-to-angling CPUE fieldwork remains untested.
 
 ### 8. Honest Physical & Engineering Boundaries
 - **Turbid / Deep Water (> 3–5 m):** Stumpf RGB bathymetry cannot penetrate suspended sediment; in turbid/shadowed mode, HydroCast falls back to 3D-FFT surface-wave dispersion + Manning velocity inversion + boulder scour pools, which provides *relative* depth cues rather than absolute sonar-grade depth in dead-flat muddy water.
-- **Biological Validation Scope:** While PHABSIM velocity × depth suitability now shows statistically significant positive separation on 1,406 microhabitat quadrats and 13 electrofished streams, **paired angling CPUE** at exact camera-predicted cast points remains untested.
+- **Biological Validation Scope:** While PHABSIM velocity × depth suitability shows statistically significant positive separation on 1,406 Hagmayer microhabitat quadrats ($p = 5.4 \times 10^{-5}$) and a non-significant positive rank correlation on 13 Walloon electrofished streams ($\rho = +0.4341, p = 0.1383$), it does not outperform the trivial `-velocity` baseline on either dataset, and **paired angling CPUE** at exact camera-predicted cast points remains untested.
 - **Diverse Real-River Weather Data:** Real-river stress testing (`results/adverse_river_benchmark.csv`) evaluates held-out `geul_control.mp4` under physically simulated rain, turbidity, and low-light/night noise; `core/experiments/00e_download_diverse_rivers.py` provides resumable download for the 421.6 MB Zenodo `21047541` real-river archive (night/snow/low-light/glare).
-- **Flutter Mobile App (`hydrocast_app/`):** Now bundles `assets/models/hydronet_v6_int8.onnx` with real `onnxruntime` Dart inference (`lib/services/onnx_flow_service.dart`), but APK compilation and `flutter test` require installing Flutter SDK (`>= 3.3.0`), which is not installed on this development host.
+- **Flutter Mobile App (`hydrocast_app/`):** Now bundles `assets/models/hydronet_v7.onnx` (`532.7 KB` FP32, 4-channel input) with real `onnxruntime` Dart inference (`lib/services/onnx_flow_service.dart`), but APK compilation and `flutter test` require installing Flutter SDK (`>= 3.3.0`), which is not installed on this development host.
 - **Extreme Storm Waves / Glass-Flat Unseeded Water:** When wind waves completely overpower surface tracers (`amp = 80`), even 3D-FFT dispersion degrades (`0.600 m/s` error); on zero-texture mirror water, `HydroCast` flags low confidence and switches to Stillwater Structure HSI.
 
 ---
@@ -174,7 +165,7 @@ flowchart LR
     A["Monocular River Video"] --> P["Oblique Perspective Orthorectification (4-Pt GCP / Tilt / GRP)"]
     P --> B["eWaSR-Lite ONNX Water/Obstacle Seg (or Temporal Mask)"]
     B --> C["Surface Velocimetry (DIS-Medium / NeuFlow v2 ONNX)"]
-    C --> D["HydroNet v6 PINN-ONNX Refinement (216 KB INT8 / 534 KB FP32)"]
+    C --> D["HydroNet v7 FP32 ONNX Refinement (532.7 KB, 4-ch, 0 BN)"]
     D --> E["2D Fluid Physics (Speed |v|, Vorticity ω, Shear) & PHABSIM HSI (0–100)"]
     E --> F["Streamlit Web App, Cloud API & Flutter Mobile App"]
 ```
@@ -188,8 +179,8 @@ python -m pip install -r requirements.txt
 python core/experiments/00_download_data.py
 python core/experiments/00b_download_dl_models.py        # NeuFlow v2 + eWaSR-Lite ONNX
 python core/experiments/00e_download_diverse_rivers.py   # Optional: Zenodo 21047541 (421 MB, resumable)
-python core/experiments/14_train_hydronet_v6_gpu.py      # Train HydroNet v6 -> edge_model/hydronet_v6*.onnx
-python core/experiments/15_v6_final_eval.py              # Unbiased Bodart .dat GT + Glare + Adverse eval
+python core/experiments/21_train_hydronet_v7_gpu.py          # Build clean cache_v7_npz, train HydroNet v7 -> edge_model/hydronet_v7.onnx
+python core/experiments/17_statistical_rigor_benchmark.py    # Exact-K Bodart 07/08 block-bootstrap CIs + Rotated Glare OOD
 python -m pytest -v
 python -m streamlit run web_app/app.py
 ```

@@ -4,7 +4,7 @@ Eliminates near-bank vs. far-bank foreshortening bias when cameras view a river 
 angle (e.g., 20-60 deg) rather than nadir (90 deg). Supports:
   1. 4-Point Ground Control Point (GCP) homography from a known water-surface rectangle.
   2. Zero-GCP single-camera tilt-angle model (camera height H, pitch angle theta, vertical FOV).
-  3. Bodart GRP_*.dat geodetic control point import.
+  3. Bodart GRP_*.dat / ref_blender_*.dat exact K & 3D DLT geodetic control point import.
 """
 
 from __future__ import annotations
@@ -15,7 +15,13 @@ import pathlib
 import cv2
 import numpy as np
 
-from .bodart_gt import parse_bodart_grp
+from .bodart_gt import (
+    build_bodart_exact_homography,
+    find_sibling_ref_blender,
+    parse_bodart_grp,
+    parse_bodart_ref_blender,
+    solve_3d_dlt_water_homography,
+)
 
 
 def compute_4pt_homography(
@@ -57,17 +63,7 @@ def compute_tilt_homography(
     tilt_deg: float,
     vfov_deg: float = 45.0,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Compute ground-plane homography from single-camera height, downward tilt, and vertical FOV.
-
-    Parameters
-    ----------
-    camera_height_m : float
-        Camera elevation above the water surface in meters (> 0).
-    tilt_deg : float
-        Downward pitch angle below horizontal in degrees (5..90; 90 = nadir top-down).
-    vfov_deg : float
-        Camera vertical field-of-view in degrees (typical smartphone landscape: 40-55 deg).
-    """
+    """Compute ground-plane homography from single-camera height, downward tilt, and vertical FOV."""
     H = max(float(camera_height_m), 0.1)
     theta = math.radians(float(np.clip(tilt_deg, 5.0, 90.0)))
     vfov = math.radians(float(np.clip(vfov_deg, 15.0, 110.0)))
@@ -83,7 +79,6 @@ def compute_tilt_homography(
         ],
         dtype=np.float64,
     )
-    # World water plane Z=0: X right, Y forward along water away from camera
     R_plane = np.array(
         [
             [1.0, 0.0, 0.0],
@@ -102,12 +97,19 @@ def load_bodart_grp_homography(
     res_w: int,
     res_h: int,
     is_text: bool = False,
+    ref_blender_path: str | pathlib.Path | None = None,
+    z_water_m: float = 0.30,
 ) -> tuple[np.ndarray, np.ndarray, tuple[float, float, float, float]]:
-    """Build (H_img2world, H_world2img, world_bounds) from a Bodart GRP_*.dat file or raw text."""
+    """Build (H_img2world, H_world2img, world_bounds) from a Bodart GRP_*.dat file or raw text.
+
+    Uses exact Blender K matrix when sibling ref_blender_*.dat is available, otherwise
+    Hartley-normalized 3D DLT + LM refinement (falling back to single deterministic 2D DLT
+    if coplanar) with exact algebraic inverse. Never uses double RANSAC.
+    """
     if is_text:
         lines = str(grp_path_or_text).splitlines()
         orig_w, orig_h = 1920, 1080
-        world_xy, img_ij = [], []
+        world_xy, world_xyz, img_ij = [], [], []
         for line in lines:
             parts = line.strip().split()
             if not parts:
@@ -117,15 +119,17 @@ def load_bodart_grp_homography(
                 continue
             if len(parts) == 5:
                 try:
-                    x, y, _z, i_col, j_row = map(float, parts)
+                    x, y, z, i_col, j_row = map(float, parts)
                 except ValueError:
                     continue
                 world_xy.append([x, y])
+                world_xyz.append([x, y, z])
                 img_ij.append([i_col, j_row])
         grp = {
             "orig_w": orig_w,
             "orig_h": orig_h,
             "world_xy": np.asarray(world_xy, dtype=np.float64),
+            "world_xyz": np.asarray(world_xyz, dtype=np.float64),
             "img_ij": np.asarray(img_ij, dtype=np.float64),
         }
     else:
@@ -134,23 +138,34 @@ def load_bodart_grp_homography(
     if len(grp["world_xy"]) < 4:
         raise ValueError("GRP file must contain at least 4 valid ground control points.")
 
-    sx = res_w / float(grp["orig_w"])
-    sy = res_h / float(grp["orig_h"])
-    img_pts = grp["img_ij"].copy()
-    img_pts[:, 0] *= sx
-    img_pts[:, 1] *= sy
     world_pts = grp["world_xy"]
-
-    H_img2world, _ = cv2.findHomography(img_pts, world_pts, cv2.RANSAC, 0.5)
-    H_world2img, _ = cv2.findHomography(world_pts, img_pts, cv2.RANSAC, 3.0)
-    if H_img2world is None or H_world2img is None:
-        raise RuntimeError("Failed to estimate homography from GRP control points.")
-
     bounds = (
         float(world_pts[:, 0].min()),
         float(world_pts[:, 0].max()),
         float(world_pts[:, 1].min()),
         float(world_pts[:, 1].max()),
+    )
+
+    rb_path = None
+    if ref_blender_path is not None:
+        rb_path = pathlib.Path(ref_blender_path)
+    elif not is_text:
+        rb_path = find_sibling_ref_blender(grp_path_or_text)
+
+    if rb_path is not None and rb_path.exists():
+        rb = parse_bodart_ref_blender(rb_path)
+        H_img2world, H_world2img = build_bodart_exact_homography(
+            rb["K"], res_w, res_h, z_water_m=z_water_m
+        )
+        return H_img2world, H_world2img, bounds
+
+    sx = res_w / float(grp["orig_w"])
+    sy = res_h / float(grp["orig_h"])
+    img_pts = grp["img_ij"].copy()
+    img_pts[:, 0] *= sx
+    img_pts[:, 1] *= sy
+    H_img2world, H_world2img = solve_3d_dlt_water_homography(
+        grp["world_xyz"], img_pts, z_water_m=z_water_m
     )
     return H_img2world, H_world2img, bounds
 
@@ -178,13 +193,31 @@ def project_flow_to_metric(
     vx = ((w1[:, 0] / d1) - (w0[:, 0] / d0)).reshape(h, w) * float(fps)
     vy = ((w1[:, 1] / d1) - (w0[:, 1] / d0)).reshape(h, w) * float(fps)
 
-    # Guard pixels near horizon where projective denominator approaches zero
     valid = (w0[:, 2].reshape(h, w) * w1[:, 2].reshape(h, w) > 0) & np.isfinite(vx) & np.isfinite(vy)
     spd = np.hypot(vx, vy)
     valid &= spd <= max_speed_ms
     vx = np.where(valid, vx, 0.0).astype(np.float32)
     vy = np.where(valid, vy, 0.0).astype(np.float32)
     return vx, vy
+
+
+def _homography_jacobian_det(H: np.ndarray, x: float, y: float) -> float:
+    """Exact determinant of the 2x2 Jacobian of projective map H at image point (x, y)."""
+    p = np.array([x, y, 1.0], dtype=np.float64)
+    q = H @ p
+    w = float(q[2])
+    if abs(w) < 1e-12:
+        return 1.0
+    X = float(q[0]) / w
+    Y = float(q[1]) / w
+    J = np.array(
+        [
+            [(H[0, 0] - X * H[2, 0]) / w, (H[0, 1] - X * H[2, 1]) / w],
+            [(H[1, 0] - Y * H[2, 0]) / w, (H[1, 1] - Y * H[2, 1]) / w],
+        ],
+        dtype=np.float64,
+    )
+    return float(np.linalg.det(J))
 
 
 def orthorectify_frames(
@@ -194,20 +227,35 @@ def orthorectify_frames(
     out_width: int = 480,
     max_out_height: int = 480,
     max_ground_span_m: float = 60.0,
+    preserve_orientation: bool = True,
 ) -> dict[str, object]:
     """Warp oblique video frames into a bird's-eye metric orthorectified plane with exact m/px.
 
-    Returns dict with keys: ``frames``, ``meters_per_pixel``, ``world_bounds``, ``H_img2ortho``.
+    Includes:
+      - Negative homogeneous sign guard before depth filtering.
+      - Orientation / 2D vorticity-sign guard (``preserve_orientation=True``): flips row 1 of
+        ``M_world2ortho`` when ``det(J_H) < 0`` so near-bank stays at bottom and vorticity sign
+        is never inverted.
+
+    Returns dict with keys: ``frames``, ``meters_per_pixel``, ``world_bounds``, ``H_img2ortho``,
+    ``y_flipped``.
     """
     h, w = frames[0].shape[:2]
+    H_eff = np.asarray(H_img2world, dtype=np.float64).copy()
+
+    # Sample lower 75% of image to check homogeneous sign and (if needed) auto-bound water plane
+    ys = np.linspace(h * 0.25, h - 1.0, 12)
+    xs = np.linspace(0.0, w - 1.0, 12)
+    gx, gy = np.meshgrid(xs, ys)
+    pts = np.stack([gx.ravel(), gy.ravel(), np.ones(gx.size)], axis=-1)
+    wh = (H_eff @ pts.T).T
+
+    # Negative homogeneous sign guard: projective H and -H represent the same map
+    if float(np.median(wh[:, 2])) < 0.0:
+        H_eff = -H_eff
+        wh = -wh
 
     if world_bounds is None:
-        # Sample lower 75% of image (avoiding sky/horizon above principal line) to bound water plane
-        ys = np.linspace(h * 0.25, h - 1.0, 12)
-        xs = np.linspace(0.0, w - 1.0, 12)
-        gx, gy = np.meshgrid(xs, ys)
-        pts = np.stack([gx.ravel(), gy.ravel(), np.ones(gx.size)], axis=-1)
-        wh = (H_img2world @ pts.T).T
         pos = wh[:, 2] > 1e-4
         if not np.any(pos):
             raise ValueError("Camera tilt / homography projects no valid ground points in front of camera.")
@@ -234,16 +282,31 @@ def orthorectify_frames(
         out_width = max(64, int(round(span_x / mpp)))
     out_h = max(64, out_h)
 
-    # Map world (X, Y) -> ortho pixel (ox, oy)
-    M_world2ortho = np.array(
-        [
-            [1.0 / mpp, 0.0, -x_min / mpp],
-            [0.0, 1.0 / mpp, -y_min / mpp],
-            [0.0, 0.0, 1.0],
-        ],
-        dtype=np.float64,
-    )
-    H_img2ortho = M_world2ortho @ H_img2world
+    y_flipped = False
+    if preserve_orientation:
+        det_j = _homography_jacobian_det(H_eff, w * 0.5, h * 0.70)
+        if det_j < 0.0:
+            y_flipped = True
+
+    if y_flipped:
+        M_world2ortho = np.array(
+            [
+                [1.0 / mpp, 0.0, -x_min / mpp],
+                [0.0, -1.0 / mpp, y_max / mpp],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+    else:
+        M_world2ortho = np.array(
+            [
+                [1.0 / mpp, 0.0, -x_min / mpp],
+                [0.0, 1.0 / mpp, -y_min / mpp],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+    H_img2ortho = M_world2ortho @ H_eff
 
     ortho_frames = [
         cv2.warpPerspective(fr, H_img2ortho, (out_width, out_h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
@@ -254,4 +317,5 @@ def orthorectify_frames(
         "meters_per_pixel": float(mpp),
         "world_bounds": (x_min, x_max, y_min, y_max),
         "H_img2ortho": H_img2ortho,
+        "y_flipped": bool(y_flipped),
     }

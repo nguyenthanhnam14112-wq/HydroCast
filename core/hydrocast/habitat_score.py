@@ -162,25 +162,49 @@ def compute_habitat_suitability(
     species: str = "stream_trout",
     depth_map_m: np.ndarray | None = None,
     depth_weight: float = 0.0,
+    surface_velocity_coeff: float = 0.85,
+    normalize_relative: bool = False,
 ) -> np.ndarray:
-    """Compute PHABSIM-calibrated Hydraulic Habitat Suitability Index (HSI) on a 0-100 scale."""
+    """Compute PHABSIM-calibrated Hydraulic Habitat Suitability Index (HSI) on an absolute 0-100 scale.
+
+    Uses a multiplicative limiting-factor core:
+      - Converts surface speed to depth-averaged velocity via ``V_mean = surface_velocity_coeff * V_surf``
+        (USGS standard alpha = 0.85) before PHABSIM lookup.
+      - Combines velocity and depth multiplicatively: ``SI_base = SI_v^(1-w_d) * SI_d^w_d``
+        (strictly 0 whenever either limiting factor is 0).
+      - Applies a bounded structural bonus ``(0.55 + 0.45 * B_struct)`` using physical saturation
+        scales (``shear / (shear + 2.0)``, ``|vort| / (|vort| + 2.5)``) so scores are comparable
+        across different rivers/reaches when ``normalize_relative=False`` (default).
+    """
     prof = SPECIES_PROFILES.get(species, SPECIES_PROFILES["stream_trout"])
     obs = obstacle_mask.astype(bool) if obstacle_mask is not None else np.zeros_like(speed_ms, dtype=bool)
     valid = ~obs
 
-    # 1. Empirical PHABSIM piecewise-linear resting velocity suitability
-    speed_score = compute_phabsim_velocity_si(speed_ms, prof)
+    # 1. Empirical PHABSIM piecewise-linear velocity suitability on depth-averaged velocity
+    v_mean = np.maximum(speed_ms.astype(np.float32), 0.0) * float(surface_velocity_coeff)
+    si_v = compute_phabsim_velocity_si(v_mean, prof)
 
-    # 2. Current-seam proximity (smoothed normalized shear)
-    shear_scale = float(np.percentile(shear_s1[valid], 95)) if np.any(valid) else 1.0
-    shear_norm = np.clip(shear_s1 / max(shear_scale, 1e-4), 0.0, 1.0)
-    seam_prox = cv2.GaussianBlur(shear_norm.astype(np.float32), (0, 0), 7.0)
-    seam_prox = np.clip(seam_prox / max(float(np.max(seam_prox)), 1e-4), 0.0, 1.0)
+    # 2. Multiplicative limiting-factor core (velocity x depth)
+    if depth_map_m is not None and depth_weight > 0.0:
+        w_d = float(np.clip(depth_weight, 0.0, 0.5))
+        si_d = compute_phabsim_depth_si(depth_map_m, prof)
+        both_pos = (si_v > 0.0) & (si_d > 0.0)
+        si_base = np.where(
+            both_pos,
+            (np.maximum(si_v, 1e-6) ** (1.0 - w_d)) * (np.maximum(si_d, 1e-6) ** w_d),
+            0.0,
+        ).astype(np.float32)
+    else:
+        si_base = si_v
 
-    # 3. Eddy / recirculation shelter (moderate vorticity + calm resting flow)
-    vort_abs = np.abs(vorticity_s1)
-    vort_scale = float(np.percentile(vort_abs[valid], 95)) if np.any(valid) else 1.0
-    eddy_score = np.clip(vort_abs / max(vort_scale, 1e-4), 0.0, 1.0) * speed_score
+    # 3. Physical-scale structural cues (cross-reach comparable, no per-frame percentile inflation)
+    shear_pos = np.maximum(shear_s1.astype(np.float32), 0.0)
+    seam_sat = shear_pos / (shear_pos + 2.0)
+    seam_prox = cv2.GaussianBlur(seam_sat, (0, 0), 5.0)
+
+    vort_abs = np.abs(vorticity_s1.astype(np.float32))
+    vort_sat = vort_abs / (vort_abs + 2.5)
+    eddy_score = vort_sat * si_v
 
     # 4. Multi-scale obstacle wake shelter (scales halo and weight by boulder equivalent radius)
     if np.any(obs):
@@ -193,7 +217,6 @@ def compute_habitat_suitability(
             r_eq = float(np.sqrt(area / np.pi))
             comp_mask = (labels == lbl).astype(np.uint8)
             dist = cv2.distanceTransform(1 - comp_mask, cv2.DIST_L2, 5)
-            # Large boulders (>=18 px radius) cast broader shelter halos; small rocks cast tighter pockets
             halo_center = float(np.clip(0.70 * r_eq, 6.0, 22.0))
             halo_sigma = float(np.clip(0.55 * r_eq, 5.0, 18.0))
             amp = float(np.clip(r_eq / 18.0, 0.35, 1.0))
@@ -202,20 +225,16 @@ def compute_habitat_suitability(
     else:
         shelter_score = np.zeros_like(speed_ms, dtype=np.float32)
 
-    base_weight = max(0.05, 1.0 - prof.seam_weight - prof.eddy_weight - prof.shelter_weight)
-    hydraulic_raw = (
-        base_weight * speed_score
-        + prof.seam_weight * seam_prox
-        + prof.eddy_weight * eddy_score
-        + prof.shelter_weight * shelter_score
+    s_sum = max(prof.seam_weight + prof.eddy_weight + prof.shelter_weight, 1e-6)
+    b_struct = np.clip(
+        (prof.seam_weight * seam_prox + prof.eddy_weight * eddy_score + prof.shelter_weight * shelter_score) / s_sum,
+        0.0,
+        1.0,
     )
-    if depth_map_m is not None and depth_weight > 0.0:
-        dw = float(np.clip(depth_weight, 0.0, 0.5))
-        depth_score = compute_phabsim_depth_si(depth_map_m, prof)
-        raw = (1.0 - dw) * hydraulic_raw + dw * depth_score
-    else:
-        raw = hydraulic_raw
+
+    raw = si_base * (0.55 + 0.45 * b_struct)
     raw = np.where(valid, raw, 0.0)
+
     # Suppress border artifacts (outer 8 px)
     h, w = raw.shape
     if h > 20 and w > 20:
@@ -224,12 +243,71 @@ def compute_habitat_suitability(
         raw[:, :8] = 0.0
         raw[:, -8:] = 0.0
 
-    max_val = float(np.max(raw))
-    if max_val > 1e-6:
-        hsi = 100.0 * (raw / max_val)
+    if normalize_relative:
+        max_val = float(np.max(raw))
+        hsi = 100.0 * (raw / max_val) if max_val > 1e-6 else np.zeros_like(raw)
     else:
-        hsi = np.zeros_like(raw)
+        hsi = 100.0 * raw
     return np.clip(hsi, 0.0, 100.0).astype(np.float32)
+
+
+def _bilinear_sample(arr: np.ndarray, x: float, y: float) -> float:
+    h, w = arr.shape[:2]
+    xf = float(np.clip(x, 0.0, float(w - 1)))
+    yf = float(np.clip(y, 0.0, float(h - 1)))
+    x0 = int(np.floor(xf))
+    y0 = int(np.floor(yf))
+    x1 = min(x0 + 1, w - 1)
+    y1 = min(y0 + 1, h - 1)
+    wx = xf - x0
+    wy = yf - y0
+    v00 = float(arr[y0, x0])
+    v10 = float(arr[y0, x1])
+    v01 = float(arr[y1, x0])
+    v11 = float(arr[y1, x1])
+    return (1.0 - wy) * ((1.0 - wx) * v00 + wx * v10) + wy * ((1.0 - wx) * v01 + wx * v11)
+
+
+def trace_upstream_cast_path(
+    target_x: float,
+    target_y: float,
+    u_ms: np.ndarray,
+    v_ms: np.ndarray,
+    obstacle_mask: np.ndarray | None = None,
+    drift_time_s: float = 1.5,
+    meters_per_pixel: float = 0.01,
+    n_steps: int = 12,
+) -> list[tuple[float, float]]:
+    """Canonical 12-step RK2 bilinear upstream back-trace with obstacle-collision stop.
+
+    Returns ordered list of ``(x, y)`` image coordinates from target (index 0) upstream to cast entry (index -1).
+    """
+    h, w = u_ms.shape[:2]
+    px_per_m = 1.0 / max(float(meters_per_pixel), 1e-6)
+    steps = max(1, int(n_steps))
+    dt = float(drift_time_s) / float(steps)
+
+    cx, cy = float(np.clip(target_x, 4.0, w - 5.0)), float(np.clip(target_y, 4.0, h - 5.0))
+    path: list[tuple[float, float]] = [(cx, cy)]
+
+    for _ in range(steps):
+        u1 = _bilinear_sample(u_ms, cx, cy) * px_per_m
+        v1 = _bilinear_sample(v_ms, cx, cy) * px_per_m
+        mx = float(np.clip(cx - 0.5 * dt * u1, 4.0, w - 5.0))
+        my = float(np.clip(cy - 0.5 * dt * v1, 4.0, h - 5.0))
+        u2 = _bilinear_sample(u_ms, mx, my) * px_per_m
+        v2 = _bilinear_sample(v_ms, mx, my) * px_per_m
+        nx = float(np.clip(cx - dt * u2, 4.0, w - 5.0))
+        ny = float(np.clip(cy - dt * v2, 4.0, h - 5.0))
+
+        if obstacle_mask is not None and obstacle_mask[int(round(ny)), int(round(nx))]:
+            break
+        if abs(nx - cx) < 1e-3 and abs(ny - cy) < 1e-3:
+            break
+        cx, cy = nx, ny
+        path.append((cx, cy))
+
+    return path
 
 
 def extract_cast_recommendations(
@@ -243,7 +321,7 @@ def extract_cast_recommendations(
     meters_per_pixel: float = 0.01,
     depth_map_m: np.ndarray | None = None,
 ) -> list[dict[str, float | int]]:
-    """Select Top-K cast target zones via NMS and trace upstream entry coordinates."""
+    """Select Top-K cast target zones via NMS and trace upstream entry via RK2 back-tracing."""
     work = hsi.copy()
     if obstacle_mask is not None:
         work[obstacle_mask] = 0.0
@@ -261,12 +339,18 @@ def extract_cast_recommendations(
         if score < 15.0:
             break
 
-        # Back-trace upstream along local velocity vector so lure drifts into the target pocket
-        ux = float(u_ms[y, x])
-        vy = float(v_ms[y, x])
-        px_per_m = 1.0 / max(meters_per_pixel, 1e-6)
-        cast_x = int(np.clip(round(x - ux * drift_time_s * px_per_m), 4, w - 5))
-        cast_y = int(np.clip(round(y - vy * drift_time_s * px_per_m), 4, h - 5))
+        path = trace_upstream_cast_path(
+            target_x=float(x),
+            target_y=float(y),
+            u_ms=u_ms,
+            v_ms=v_ms,
+            obstacle_mask=obstacle_mask,
+            drift_time_s=drift_time_s,
+            meters_per_pixel=meters_per_pixel,
+            n_steps=12,
+        )
+        cast_x = int(np.clip(round(path[-1][0]), 4, w - 5))
+        cast_y = int(np.clip(round(path[-1][1]), 4, h - 5))
 
         spot: dict[str, float | int] = {
             "rank": rank,
@@ -281,7 +365,6 @@ def extract_cast_recommendations(
             spot["est_depth_m"] = round(float(depth_map_m[y, x]), 2)
         spots.append(spot)
 
-        # Suppress neighborhood for next peak
         yy, xx = np.ogrid[:h, :w]
         mask = (xx - x) ** 2 + (yy - y) ** 2 <= min_separation_px ** 2
         work[mask] = 0.0

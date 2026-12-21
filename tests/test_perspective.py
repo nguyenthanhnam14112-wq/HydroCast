@@ -112,3 +112,27 @@ def test_4pt_homography_rejects_degenerate_and_api_perspective_modes():
         },
     )
     assert applied_4 and mpp_4 > 0.0 and len(f_4) == 2
+
+
+def test_orthorectify_negative_sign_and_vorticity_orientation_guard():
+    """Passing -H_img2world must not fail, and det(J) < 0 must flip Y to preserve vorticity orientation."""
+    H_i2w, _ = compute_tilt_homography(img_w=320, img_h=240, camera_height_m=4.0, tilt_deg=35.0, vfov_deg=45.0)
+    frames = [np.full((240, 320, 3), 100, dtype=np.uint8) for _ in range(2)]
+
+    # Negative homogeneous scale (-H_i2w) must produce identical orthorectification
+    ortho_pos = orthorectify_frames(frames, H_i2w, out_width=240, max_out_height=240)
+    ortho_neg = orthorectify_frames(frames, -H_i2w, out_width=240, max_out_height=240)
+    assert abs(ortho_pos["meters_per_pixel"] - ortho_neg["meters_per_pixel"]) < 1e-6
+    assert ortho_pos["y_flipped"] is True  # tilt homography has Y increasing away from camera (det(J) < 0)
+    assert ortho_neg["y_flipped"] is True
+    # Composite H_img2ortho must have positive Jacobian determinant (vorticity sign preserved!)
+    H_comp = ortho_pos["H_img2ortho"]
+    p = np.array([160.0, 170.0, 1.0])
+    q = H_comp @ p
+    w = q[2]
+    X, Y = q[0] / w, q[1] / w
+    J = np.array([
+        [(H_comp[0, 0] - X * H_comp[2, 0]) / w, (H_comp[0, 1] - X * H_comp[2, 1]) / w],
+        [(H_comp[1, 0] - Y * H_comp[2, 0]) / w, (H_comp[1, 1] - Y * H_comp[2, 1]) / w],
+    ])
+    assert float(np.linalg.det(J)) > 0.0

@@ -2,14 +2,15 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:onnxruntime/onnxruntime.dart';
 
-/// On-device ONNX Runtime service for HydroNet v6 (8-channel native-res INT8 model).
+/// On-device ONNX Runtime service for HydroNet v7 (4-channel FP32 with in-graph physics/Haar stem).
 ///
-/// Input tensor shape: [1, 8, H, W] float32 (H, W divisible by 8)
-///   Channels: [u_init_px, v_init_px, g0, g1, dg, warp_err, gx, gy]
+/// Input tensor shape: [1, 4, H, W] float32 (H, W divisible by 8)
+///   Channels: [u_init_px, v_init_px, g0_norm, g1_norm]
 /// Output tensor shape: [1, 3, H, W] float32
 ///   Channels: [u_clean_px, v_clean_px, confidence_prob]
 class OnnxFlowService {
-  static const String modelAssetPath = 'assets/models/hydronet_v6_int8.onnx';
+  static const String modelAssetPath = 'assets/models/hydronet_v7.onnx';
+  static const int inputChannels = 4;
   OrtSession? _session;
   bool _initialized = false;
 
@@ -29,25 +30,26 @@ class OnnxFlowService {
     }
   }
 
-  /// Run HydroNet v6 refinement on an 8-channel CHW float32 tensor [1, 8, H, W].
+  /// Run HydroNet v7 refinement on a 4-channel CHW float32 tensor [1, 4, H, W].
   Future<Float32List> refineFlowTensor(Float32List inputChw, int height, int width) async {
     if (height <= 0 || width <= 0 || height % 8 != 0 || width % 8 != 0) {
-      throw ArgumentError('HydroNet v6 requires positive height and width divisible by 8.');
+      throw ArgumentError('HydroNet v7 requires positive height and width divisible by 8.');
     }
-    if (inputChw.length != 8 * height * width) {
-      throw ArgumentError('Expected ${8 * height * width} floats for [1, 8, $height, $width], got ${inputChw.length}.');
+    if (inputChw.length != inputChannels * height * width) {
+      throw ArgumentError(
+          'Expected ${inputChannels * height * width} floats for [1, $inputChannels, $height, $width], got ${inputChw.length}.');
     }
     if (!isReady) {
       await init();
     }
-    final inputOrt = OrtValueTensor.createTensorWithDataList(inputChw, [1, 8, height, width]);
+    final inputOrt = OrtValueTensor.createTensorWithDataList(inputChw, [1, inputChannels, height, width]);
     final runOptions = OrtRunOptions();
     List<OrtValue?>? outputs;
     try {
       outputs = await _session!.runAsync(runOptions, {'input': inputOrt});
       final outTensor = outputs?.first?.value;
       if (outTensor == null) {
-        throw StateError('HydroNet v6 ONNX session returned empty output.');
+        throw StateError('HydroNet v7 ONNX session returned empty output.');
       }
       final flattened = Float32List(3 * height * width);
       int idx = 0;

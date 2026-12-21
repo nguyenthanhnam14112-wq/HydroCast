@@ -172,9 +172,14 @@ def render_physics_panel(
     step = max(16, min(h, w) // 16)
     yy, xx = np.mgrid[step // 2 : h : step, step // 2 : w : step]
     axes[0, 1].quiver(
-        xx, yy, phys["u_ms"][::step, ::step][: yy.shape[0], : yy.shape[1]],
-        -phys["v_ms"][::step, ::step][: yy.shape[0], : yy.shape[1]],
-        color="white", alpha=0.85, scale=18, width=0.003,
+        xx,
+        yy,
+        phys["u_ms"][yy, xx],
+        -phys["v_ms"][yy, xx],
+        color="white",
+        alpha=0.85,
+        scale=18,
+        width=0.003,
     )
     axes[0, 1].set_title("2. Surface Velocity Field (m/s)", color="white", fontsize=11, pad=6)
     fig.colorbar(im2, ax=axes[0, 1], fraction=0.042, pad=0.03)
@@ -183,8 +188,10 @@ def render_physics_panel(
     vort = phys["vorticity_s1"]
     vlim = max(2.0, float(np.percentile(np.abs(vort), 97)))
     im3 = axes[1, 0].imshow(vort, cmap="coolwarm", vmin=-vlim, vmax=vlim)
-    axes[1, 0].contour(eddy_mask.astype(float), levels=[0.5], colors=["cyan"], linewidths=1.2)
-    axes[1, 0].contour(seam_mask.astype(float), levels=[0.5], colors=["yellow"], linewidths=1.2)
+    if np.any(eddy_mask):
+        axes[1, 0].contour(eddy_mask.astype(float), levels=[0.5], colors=["cyan"], linewidths=1.2)
+    if np.any(seam_mask):
+        axes[1, 0].contour(seam_mask.astype(float), levels=[0.5], colors=["yellow"], linewidths=1.2)
     axes[1, 0].set_title("3. Vorticity (s^-1) + Eddy (Cyan) / Seam (Yellow)", color="white", fontsize=11, pad=6)
     fig.colorbar(im3, ax=axes[1, 0], fraction=0.042, pad=0.03)
 

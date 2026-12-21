@@ -1,7 +1,11 @@
-"""Zero-shot validation on Bandini et al. (2021) — Zenodo 5149856 (5 real Nordic rivers).
+"""Zero-shot validation on Bandini et al. (2021) — Zenodo 5149856 (Nordic rivers, v7 fixed protocol).
 
-Compares HydroCast (DIS-Medium & DIS-Med + HydroNet v6 INT8, 216 KB) zero-shot
-against real in-situ ADCP / OTT MFpro current-meter / PIVlab surface velocity benchmarks.
+Fixes applied via hydrocast.bandini_eval:
+  - SHA-256 + distance-array duplicate guard: excludes Ätran (corrupted Kilan MFpro.mat copy)
+    from the 4-river in-situ ADCP/MFpro MAE and evaluates Ätran separately vs. PIV.mat (46.6 m).
+  - Krokån MFpro.mat vel_0_2 reference when vel_surf exhibits probe dropout.
+  - Nadir water mask + flow-perpendicular cross-section width for metric m/px.
+  - FB-consistency-gated adaptive stride (TRiVIA 2.1 principle) + equal max_pairs=12.
 """
 
 from __future__ import annotations
@@ -10,104 +14,125 @@ import json
 import pathlib
 import sys
 
-import cv2
 import numpy as np
-import scipy.io
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core"))
 
-from hydrocast.hydronet_infer import HydroNetV6ONNXRefiner
+from hydrocast.bandini_eval import (
+    compute_nadir_water_mask_and_mpp,
+    load_bandini_sites,
+    read_bandini_clip,
+)
+from hydrocast.hydronet_infer import HydroNetV7ONNXRefiner
 from hydrocast.optical_flow import compute_mean_velocity_field
 
 
 def main() -> None:
     base = ROOT / "data" / "bandini_5149856" / "Zenodo"
-    v6_int8 = HydroNetV6ONNXRefiner(ROOT / "edge_model" / "hydronet_v6_int8.onnx")
+    v7_path = ROOT / "edge_model" / "hydronet_v7.onnx"
+    v7_refiner = HydroNetV7ONNXRefiner(v7_path) if v7_path.exists() else None
 
-    site_dirs = sorted([d for d in base.iterdir() if d.is_dir()])
-    results = []
+    sites = load_bandini_sites(base)
+    valid_adcp_rows = []
+    excluded_piv_rows = []
 
-    for sdir in site_dirs:
-        mp4s = list((sdir / "Video_PIV").glob("*.mp4"))
-        if not mp4s:
-            continue
-        vid_path = mp4s[0]
-
-        # Load ground-truth ADCP or MFpro + PIVlab reference
-        gt_file = sdir / "ADCP.mat" if (sdir / "ADCP.mat").exists() else sdir / "MFpro.mat"
-        gt_type = "ADCP" if gt_file.name == "ADCP.mat" else "OTT MFpro"
-        gt_mat = scipy.io.loadmat(str(gt_file))
-        gt_vel = np.asarray(gt_mat["vel_surf"], dtype=np.float64).ravel()
-        gt_vel = gt_vel[np.isfinite(gt_vel) & (gt_vel >= 0.0)]
-        dist_arr = np.asarray(gt_mat["distance"], dtype=np.float64).ravel()
-        xs_width_m = float(np.nanmax(dist_arr) - np.nanmin(dist_arr))
-
-        piv_mean = None
-        if (sdir / "PIV.mat").exists():
-            piv_mat = scipy.io.loadmat(str(sdir / "PIV.mat"))
-            pv = np.asarray(piv_mat["v_surface_UAV"], dtype=np.float64).ravel()
-            pv = pv[np.isfinite(pv) & (pv >= 0.0)]
-            if pv.size > 0:
-                piv_mean = round(float(np.mean(pv)), 4)
-
-        cap = cv2.VideoCapture(str(vid_path))
-        fps = float(cap.get(cv2.CAP_PROP_FPS)) or 25.0
-        frames = []
-        while len(frames) < 20:
-            ok, fr = cap.read()
-            if not ok:
-                break
-            h, w = fr.shape[:2]
-            tw = 480
-            if w != tw:
-                fr = cv2.resize(fr, (tw, int(round(h * tw / float(w)))))
-            frames.append(fr)
-        cap.release()
+    for meta in sites:
+        frames, fps = read_bandini_clip(meta["video_path"], target_width=480, max_frames=48)
         if len(frames) < 4:
             continue
 
-        # Approximate nadir UAV scale across the river cross-section
-        mpp = xs_width_m / float(frames[0].shape[1])
+        # Initial pixel-space flow with FB-gated adaptive stride to determine flow direction & perpendicular width
+        vel_px = compute_mean_velocity_field(
+            frames,
+            method="dis_medium",
+            fps=1.0,
+            meters_per_pixel=1.0,
+            use_glare_filter=True,
+            max_pairs=12,
+            stride="auto",
+        )
+        stride_used = int(vel_px["stride_used"])
+        water_mask, mpp, width_px = compute_nadir_water_mask_and_mpp(
+            frames,
+            xs_width_m=float(meta["xs_width_m"]),
+            u_px=vel_px["u_ms"],
+            v_px=vel_px["v_ms"],
+        )
 
+        # Equal max_pairs=12 and identical stride_used for DIS-Medium and HydroNet v7
         vel_dis = compute_mean_velocity_field(
-            frames, method="dis_medium", fps=fps, meters_per_pixel=mpp, use_glare_filter=True
+            frames,
+            method="dis_medium",
+            fps=fps,
+            meters_per_pixel=mpp,
+            use_glare_filter=True,
+            max_pairs=12,
+            stride=stride_used,
         )
-        res_v6 = v6_int8.refine_sequence(
-            frames, base_method="dis_medium", fps=fps, meters_per_pixel=mpp, use_glare_filter=True, max_pairs=12
-        )
-
         spd_dis = np.hypot(vel_dis["u_ms"], vel_dis["v_ms"])
-        spd_v6 = np.hypot(res_v6["u_ms"], res_v6["v_ms"])
-        # Active channel core (middle 70% of image to avoid static banks)
-        hh, ww = spd_v6.shape
-        roi = slice(int(hh * 0.15), int(hh * 0.85)), slice(int(ww * 0.15), int(ww * 0.85))
-        dis_mean = float(np.mean(spd_dis[roi]))
-        v6_mean = float(np.mean(spd_v6[roi]))
+        dis_mean = float(np.mean(spd_dis[water_mask])) if np.any(water_mask) else float(np.mean(spd_dis))
 
-        gt_mean = float(np.mean(gt_vel))
-        results.append(
-            {
-                "site": sdir.name.encode("ascii", "replace").decode("ascii"),
-                "gt_sensor": gt_type,
-                "xs_width_m": round(xs_width_m, 1),
-                "gt_mean_ms": round(gt_mean, 4),
-                "pivlab_mean_ms": piv_mean,
-                "dis_medium_mean_ms": round(dis_mean, 4),
-                "v6_int8_mean_ms": round(v6_mean, 4),
-                "dis_abs_err_ms": round(abs(dis_mean - gt_mean), 4),
-                "v6_int8_abs_err_ms": round(abs(v6_mean - gt_mean), 4),
-            }
-        )
+        v7_mean = None
+        if v7_refiner is not None:
+            res_v7 = v7_refiner.refine_sequence(
+                frames,
+                base_method="dis_medium",
+                fps=fps,
+                meters_per_pixel=mpp,
+                use_glare_filter=True,
+                max_pairs=12,
+                stride=stride_used,
+            )
+            spd_v7 = np.hypot(res_v7["u_ms"], res_v7["v_ms"])
+            v7_mean = float(np.mean(spd_v7[water_mask])) if np.any(water_mask) else float(np.mean(spd_v7))
+
+        row: dict[str, object] = {
+            "site": meta["site"],
+            "gt_sensor": meta["gt_sensor"],
+            "gt_field": meta["gt_field"],
+            "is_duplicate_gt": meta["is_duplicate_gt"],
+            "duplicate_of": meta["duplicate_of"],
+            "xs_width_m": meta["xs_width_m"],
+            "nadir_width_px": round(width_px, 1),
+            "mpp": round(mpp, 5),
+            "stride_used": stride_used,
+            "water_mask_pct": round(100.0 * float(np.mean(water_mask)), 1),
+            "gt_mean_ms": meta["gt_mean_ms"],
+            "pivlab_mean_ms": meta["pivlab_mean_ms"],
+            "dis_medium_mean_ms": round(dis_mean, 4),
+            "v7_mean_ms": round(v7_mean, 4) if v7_mean is not None else None,
+        }
+
+        if meta["is_duplicate_gt"]:
+            piv_ref = float(meta["pivlab_mean_ms"]) if meta["pivlab_mean_ms"] is not None else float("nan")
+            row["dis_abs_err_vs_piv_ms"] = round(abs(dis_mean - piv_ref), 4) if np.isfinite(piv_ref) else None
+            row["v7_abs_err_vs_piv_ms"] = (
+                round(abs(v7_mean - piv_ref), 4) if (v7_mean is not None and np.isfinite(piv_ref)) else None
+            )
+            excluded_piv_rows.append(row)
+        else:
+            gt_ref = float(meta["gt_mean_ms"])
+            row["dis_abs_err_ms"] = round(abs(dis_mean - gt_ref), 4)
+            row["v7_abs_err_ms"] = round(abs(v7_mean - gt_ref), 4) if v7_mean is not None else None
+            valid_adcp_rows.append(row)
 
     out = {
-        "dataset": "Bandini et al. (2021) — Zenodo 5149856 (Zero-Shot Cross-Country Validation)",
-        "sites": results,
-        "overall_mae_dis_medium_ms": round(float(np.mean([r["dis_abs_err_ms"] for r in results])), 4),
-        "overall_mae_v6_int8_ms": round(float(np.mean([r["v6_int8_abs_err_ms"] for r in results])), 4),
+        "dataset": "Bandini et al. (2021) — Zenodo 5149856 (v7 Fixed Zero-Shot Cross-Country Validation)",
+        "n_valid_insitu_sites": len(valid_adcp_rows),
+        "valid_insitu_sites": valid_adcp_rows,
+        "excluded_duplicate_gt_sites": excluded_piv_rows,
+        "overall_4river_mae_dis_medium_ms": round(float(np.mean([r["dis_abs_err_ms"] for r in valid_adcp_rows])), 4),
+        "overall_4river_mae_v7_ms": (
+            round(float(np.mean([r["v7_abs_err_ms"] for r in valid_adcp_rows])), 4)
+            if v7_refiner is not None and valid_adcp_rows
+            else None
+        ),
     }
-    (ROOT / "results" / "bandini_adcp_validation.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
-    print(json.dumps(out, indent=2))
+    (ROOT / "results" / "bandini_adcp_validation.json").write_text(
+        json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    print(json.dumps(out, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Frame preprocessing: stabilization, specular glare suppression, and obstacle detection."""
+"""Frame preprocessing: stabilization, SSIMS-Flow glare suppression, and obstacle detection."""
 
 from __future__ import annotations
 
@@ -6,45 +6,118 @@ import cv2
 import numpy as np
 
 
-def stabilize_frame_pair(prev_gray: np.ndarray, curr_gray: np.ndarray) -> np.ndarray:
-    """Align ``curr_gray`` to ``prev_gray`` using sparse feature tracking + partial affine."""
+def stabilize_frame_pair(
+    prev_frame: np.ndarray,
+    curr_frame: np.ndarray,
+    static_mask: np.ndarray | None = None,
+) -> np.ndarray:
+    """Align ``curr_frame`` to ``prev_frame`` (2D gray or 3-ch BGR) via sparse LK + partial affine.
+
+    When ``static_mask`` is provided, feature tracking is restricted to static bank/boulder regions
+    so moving water surface ripples cannot bias camera stabilization.
+    """
+    prev_gray = cv2.cvtColor(prev_frame, cv2.COLOR_BGR2GRAY) if prev_frame.ndim == 3 else prev_frame
+    curr_gray = cv2.cvtColor(curr_frame, cv2.COLOR_BGR2GRAY) if curr_frame.ndim == 3 else curr_frame
+
+    mask_u8 = None
+    if static_mask is not None and static_mask.shape[:2] == prev_gray.shape[:2]:
+        if int(np.sum(static_mask)) >= 50:
+            mask_u8 = (static_mask.astype(np.uint8) > 0).astype(np.uint8) * 255
+
     pts0 = cv2.goodFeaturesToTrack(
-        prev_gray, maxCorners=200, qualityLevel=0.01, minDistance=16, blockSize=7
+        prev_gray, maxCorners=200, qualityLevel=0.01, minDistance=16, blockSize=7, mask=mask_u8
     )
     if pts0 is None or len(pts0) < 8:
-        return curr_gray
+        return curr_frame
 
     pts1, status, _ = cv2.calcOpticalFlowPyrLK(prev_gray, curr_gray, pts0, None)
     if pts1 is None or status is None:
-        return curr_gray
+        return curr_frame
 
     valid = status.ravel() == 1
     if int(np.sum(valid)) < 6:
-        return curr_gray
+        return curr_frame
 
     M, _ = cv2.estimateAffinePartial2D(
         pts1[valid], pts0[valid], method=cv2.RANSAC, ransacReprojThreshold=3.0
     )
     if M is None:
-        return curr_gray
+        return curr_frame
 
-    h, w = prev_gray.shape[:2]
-    return cv2.warpAffine(curr_gray, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    h, w = prev_frame.shape[:2]
+    return cv2.warpAffine(curr_frame, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
 
-def suppress_glare(gray: np.ndarray, percentile: float = 97.5) -> np.ndarray:
-    """Suppress specular sun glare via Telea inpainting and boost surface ripple contrast with CLAHE."""
-    thresh = max(215.0, float(np.percentile(gray, percentile)))
-    glare_mask = (gray >= thresh).astype(np.uint8) * 255
-    if int(np.count_nonzero(glare_mask)) > 0:
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-        glare_mask = cv2.dilate(glare_mask, kernel, iterations=1)
-        cleaned = cv2.inpaint(gray, glare_mask, inpaintRadius=4, flags=cv2.INPAINT_TELEA)
-    else:
-        cleaned = gray.copy()
+def stabilize_sequence(
+    frames: list[np.ndarray],
+    static_mask: np.ndarray | None = None,
+) -> list[np.ndarray]:
+    """Stabilize a frame sequence via single-hop anchor warping to frames[0] (zero chained blur)."""
+    if len(frames) < 2:
+        return list(frames)
+    anchor = frames[0]
+    out = [anchor]
+    for fr in frames[1:]:
+        out.append(stabilize_frame_pair(anchor, fr, static_mask=static_mask))
+    return out
 
+
+def suppress_glare(
+    gray: np.ndarray,
+    percentile: float = 97.5,
+    mode: str = "ssims",
+) -> np.ndarray:
+    """Suppress specular sun glare and enhance surface ripple texture.
+
+    - ``mode="ssims"`` (default, SSIMS-Flow 2026): flat-water guard -> high-pass illumination
+      removal -> intensity capping (mu + 1.5*sigma) -> CLAHE. Preserves moving foam/tracers
+      without Telea hallucination or flat-water noise amplification.
+    - ``mode="telea"``: legacy Telea inpainting + CLAHE for backward compatibility.
+    """
+    if float(np.std(gray)) < 1.0:
+        return gray.copy()
+
+    if mode == "telea":
+        thresh = max(215.0, float(np.percentile(gray, percentile)))
+        glare_mask = (gray >= thresh).astype(np.uint8) * 255
+        if int(np.count_nonzero(glare_mask)) > 0:
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            glare_mask = cv2.dilate(glare_mask, kernel, iterations=1)
+            cleaned = cv2.inpaint(gray, glare_mask, inpaintRadius=4, flags=cv2.INPAINT_TELEA)
+        else:
+            cleaned = gray.copy()
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        return clahe.apply(cleaned)
+
+    # SSIMS-Flow 2026: high-pass -> intensity capping (mu + 1.5*sigma) -> CLAHE
+    f = gray.astype(np.float32)
+    bg = cv2.GaussianBlur(f, (0, 0), 15.0)
+    hp = f - bg + 128.0
+    mu = float(np.mean(hp))
+    sigma = float(np.std(hp))
+    if sigma < 1e-3:
+        return gray.copy()
+    lo = max(0.0, mu - 2.5 * sigma)
+    hi = min(255.0, mu + 1.5 * sigma)
+    capped = np.clip(hp, lo, hi)
+    span = max(hi - lo, 1e-3)
+    norm_u8 = np.clip((capped - lo) * (255.0 / span), 0.0, 255.0).astype(np.uint8)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-    return clahe.apply(cleaned)
+    return clahe.apply(norm_u8)
+
+
+def suppress_glare_bgr(
+    frame_bgr: np.ndarray,
+    percentile: float = 97.5,
+    mode: str = "ssims",
+) -> np.ndarray:
+    """Suppress specular glare on a 3-channel BGR frame via CIE-Lab L-channel only (preserves RGB)."""
+    if frame_bgr.ndim == 2:
+        return suppress_glare(frame_bgr, percentile=percentile, mode=mode)
+    lab = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2LAB)
+    l_ch, a_ch, b_ch = cv2.split(lab)
+    l_clean = suppress_glare(l_ch, percentile=percentile, mode=mode)
+    return cv2.cvtColor(cv2.merge([l_clean, a_ch, b_ch]), cv2.COLOR_LAB2BGR)
 
 
 def detect_static_obstacles(frames: list[np.ndarray], std_thresh: float = 6.0) -> np.ndarray:
@@ -73,12 +146,7 @@ def detect_obstacles_multiscale_hybrid(
     std_thresh: float = 6.0,
     min_rock_area: int = 10,
 ) -> dict[str, object]:
-    """Fail-safe multi-scale obstacle detector combining temporal-std, flow-stagnation, and AI mask.
-
-    1. Multi-scale temporal-std: (3x3) preserves small rocks, (9x9) fills large boulders cleanly.
-    2. Flow-stagnation physics fallback: catches wet/muddy rocks missed by AI segmentation where
-       surface velocity collapses near zero AND temporal brightness fluctuation is low.
-    """
+    """Fail-safe multi-scale obstacle detector combining temporal-std, flow-stagnation, and AI mask."""
     h, w = frames[0].shape[:2]
     if len(frames) < 3:
         base = ai_obs_mask.astype(bool) if ai_obs_mask is not None else np.zeros((h, w), dtype=bool)
@@ -118,7 +186,6 @@ def detect_obstacles_multiscale_hybrid(
         stagnation_mask = stag_clean > 0
 
     raw_union = multi_static | stagnation_mask
-    # Over-masking safety guard: smooth/low-contrast water should not become >55% rock
     if float(np.mean(raw_union)) > 0.55:
         if ai_obs_mask is not None and float(np.mean(ai_obs_mask)) < 0.65:
             low_t = max(1.0, float(np.percentile(temporal_std, 15)))
@@ -129,7 +196,7 @@ def detect_obstacles_multiscale_hybrid(
             raw_union = core_stag
         else:
             low_t = min(eff_thresh, float(np.percentile(temporal_std, 20)))
-            tight_static = (temporal_std < low_t)
+            tight_static = temporal_std < low_t
             if speed_ms is not None and speed_ms.shape[:2] == (h, w):
                 med_spd = float(np.median(speed_ms))
                 tight_static = tight_static & (speed_ms < max(0.05, 0.15 * med_spd))
@@ -138,7 +205,6 @@ def detect_obstacles_multiscale_hybrid(
     ai_mask = ai_obs_mask.astype(bool) if ai_obs_mask is not None else np.zeros((h, w), dtype=bool)
     combined = (raw_union | ai_mask).astype(np.uint8)
 
-    # Filter tiny pixel specks below min_rock_area
     num_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(combined, connectivity=8)
     final_mask = np.zeros((h, w), dtype=bool)
     small_count = 0

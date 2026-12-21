@@ -91,3 +91,38 @@ def test_phabsim_depth_and_multi_scale_boulders():
     assert len(spots) >= 2
     assert all("est_depth_m" in s for s in spots)
 
+
+def test_hsi_multiplicative_zero_gating_and_cross_reach_absolute_scale():
+    """Zero velocity SI or zero depth SI must strictly zero out HSI, and poor reaches must not self-inflate to 100."""
+    from hydrocast.habitat_score import trace_upstream_cast_path
+
+    h, w = 80, 80
+    obs = np.zeros((h, w), dtype=bool)
+    vort = np.zeros((h, w), dtype=np.float32)
+    shear = np.zeros((h, w), dtype=np.float32)
+
+    # 1. Limiting-factor zero gating: optimal velocity (0.18 m/s) + dry depth (0.0 m) => strictly 0.0
+    spd_opt = np.full((h, w), 0.18, dtype=np.float32)
+    dep_zero = np.zeros((h, w), dtype=np.float32)
+    hsi_dry = compute_habitat_suitability(
+        spd_opt, vort, shear, obs, species="stream_trout", depth_map_m=dep_zero, depth_weight=0.25
+    )
+    assert float(np.max(hsi_dry)) == 0.0
+
+    # 2. Cross-reach absolute scale: unfishable 3.0 m/s torrent must score 0.0 (not self-inflated to 100!)
+    spd_torrent = np.full((h, w), 3.0, dtype=np.float32)
+    dep_good = np.full((h, w), 0.9, dtype=np.float32)
+    hsi_torrent = compute_habitat_suitability(
+        spd_torrent, vort, shear, obs, species="stream_trout", depth_map_m=dep_good, depth_weight=0.25
+    )
+    assert float(np.max(hsi_torrent)) == 0.0
+
+    # 3. Canonical RK2 upstream trace stops before entering obstacle
+    u = np.full((h, w), 1.0, dtype=np.float32)
+    v = np.zeros((h, w), dtype=np.float32)
+    obs_wall = np.zeros((h, w), dtype=bool)
+    obs_wall[:, :30] = True
+    path = trace_upstream_cast_path(50.0, 40.0, u, v, obstacle_mask=obs_wall, drift_time_s=1.5, meters_per_pixel=0.05)
+    assert len(path) >= 2
+    assert path[-1][0] >= 30.0  # stopped before hitting obstacle wall at x < 30
+

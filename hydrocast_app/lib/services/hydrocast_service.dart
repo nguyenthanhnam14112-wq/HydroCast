@@ -60,18 +60,19 @@ class HydroCastService {
     return list.map((e) => CastSpot.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  /// Offline On-Device Mode: runs bundled HydroNet v6 INT8 ONNX + PHABSIM velocity suitability.
+  /// Offline On-Device Mode: runs bundled HydroNet v7 FP32 ONNX (4-ch) + absolute PHABSIM suitability (alpha=0.85).
   Future<List<CastSpot>> analyzeOfflineTensor({
-    required Float32List inputChw8,
+    required Float32List inputChw4,
     required int height,
     required int width,
     required String speciesKey,
     double fps = 30.0,
     double metersPerPixel = 0.015,
+    double surfaceVelocityCoeff = 0.85,
     double driftTimeS = 1.5,
     int topK = 3,
   }) async {
-    final out = await onnxService.refineFlowTensor(inputChw8, height, width);
+    final out = await onnxService.refineFlowTensor(inputChw4, height, width);
     final prof = kSpeciesProfiles.firstWhere(
       (p) => p.key == speciesKey,
       orElse: () => kSpeciesProfiles.first,
@@ -81,15 +82,14 @@ class HydroCastService {
     final pxPerM = 1.0 / max(metersPerPixel, 1e-6);
 
     final scores = Float32List(planeSize);
-    double maxScore = 1e-6;
     for (int i = 0; i < planeSize; i++) {
       final uMs = out[i] * scaleMs;
       final vMs = out[planeSize + i] * scaleMs;
       final conf = out[2 * planeSize + i].clamp(0.0, 1.0);
-      final spd = sqrt(uMs * uMs + vMs * vMs);
-      final s = prof.speedSuitability(spd) * conf;
-      scores[i] = s;
-      if (s > maxScore) maxScore = s;
+      final vSurf = sqrt(uMs * uMs + vMs * vMs);
+      final vMean = vSurf * surfaceVelocityCoeff;
+      // Absolute [0, 100] PHABSIM HSI (cross-reach comparable, no per-frame max normalization)
+      scores[i] = (100.0 * prof.speedSuitability(vMean) * (0.55 + 0.45 * conf)).clamp(0.0, 100.0);
     }
 
     final spots = <CastSpot>[];
@@ -106,7 +106,7 @@ class HydroCastService {
           }
         }
       }
-      if (bestIdx < 0 || (100.0 * bestVal / maxScore) < 15.0) break;
+      if (bestIdx < 0 || bestVal < 15.0) break;
       final y = bestIdx ~/ width;
       final x = bestIdx % width;
       final uMs = out[bestIdx] * scaleMs;
@@ -121,7 +121,7 @@ class HydroCastService {
         targetY: y,
         castX: castX,
         castY: castY,
-        hsiScore: double.parse((100.0 * bestVal / maxScore).toStringAsFixed(1)),
+        hsiScore: double.parse(bestVal.toStringAsFixed(1)),
         localSpeedMs: double.parse(spd.toStringAsFixed(3)),
       ));
 

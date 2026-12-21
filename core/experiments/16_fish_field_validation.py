@@ -1,6 +1,10 @@
-"""Validate HydroCast PHABSIM suitability against real open-access wild fish datasets:
+"""Validate HydroCast multiplicative PHABSIM suitability against wild fish datasets + trivial null baselines:
 1. Van Driessche et al. (2026) — Zenodo 22873133: Electric fishing in 13 Walloon streams (3,590 fish).
-2. Hagmayer, Furness & Pollux (2021) — Zenodo 4666547: Microhabitat quadrat surveys with depth & velocity.
+   Float surface velocity is converted to depth-averaged velocity via USGS alpha=0.85.
+2. Hagmayer, Furness & Pollux (2021) — Zenodo 4666547: Microhabitat quadrat surveys with depth & mid-depth velocity (alpha=1.0).
+
+Explicitly compares multiplicative PHABSIM HSI against trivial single-feature baselines (-velocity, +depth)
+with paired bootstrap 95% CIs on delta-Spearman rho so biological claims remain scientifically honest.
 """
 
 from __future__ import annotations
@@ -35,6 +39,45 @@ def bootstrap_ci(vals: np.ndarray, n_boot: int = 1000, seed: int = 42) -> tuple[
     return round(float(np.percentile(means, 2.5)), 4), round(float(np.percentile(means, 97.5)), 4)
 
 
+def paired_bootstrap_delta_rho(
+    score_a: np.ndarray,
+    score_b: np.ndarray,
+    target: np.ndarray,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> dict[str, float]:
+    """Paired bootstrap CI on Spearman rho(score_a, target) - Spearman rho(score_b, target)."""
+    rng = np.random.default_rng(seed)
+    a = np.asarray(score_a, dtype=np.float64)
+    b = np.asarray(score_b, dtype=np.float64)
+    y = np.asarray(target, dtype=np.float64)
+    n = len(y)
+    rho_a = float(spearmanr(a, y)[0])
+    rho_b = float(spearmanr(b, y)[0])
+    deltas = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, n, size=n)
+        ra = float(spearmanr(a[idx], y[idx])[0])
+        rb = float(spearmanr(b[idx], y[idx])[0])
+        if np.isfinite(ra) and np.isfinite(rb):
+            deltas.append(ra - rb)
+    if not deltas:
+        return {"delta_rho": round(rho_a - rho_b, 4), "ci95_lo": 0.0, "ci95_hi": 0.0}
+    return {
+        "delta_rho": round(rho_a - rho_b, 4),
+        "ci95_lo": round(float(np.percentile(deltas, 2.5)), 4),
+        "ci95_hi": round(float(np.percentile(deltas, 97.5)), 4),
+    }
+
+
+def multiplicative_hsi(vel_ms: np.ndarray, depth_m: np.ndarray, prof, alpha: float = 0.85, w_d: float = 0.35) -> np.ndarray:
+    v_si = compute_phabsim_velocity_si(vel_ms * float(alpha), prof)
+    d_si = compute_phabsim_depth_si(depth_m, prof)
+    both = (v_si > 0.0) & (d_si > 0.0)
+    core = np.where(both, (np.maximum(v_si, 1e-6) ** (1.0 - w_d)) * (np.maximum(d_si, 1e-6) ** w_d), 0.0)
+    return (100.0 * core).astype(np.float32)
+
+
 def evaluate_walloon_2025() -> dict[str, object]:
     sites = pd.read_csv(ROOT / "data" / "fish_walloon_22873133" / "SITES.csv", sep=None, engine="python", encoding="latin1")
     fish = pd.read_csv(ROOT / "data" / "fish_walloon_22873133" / "FISH.csv", sep=None, engine="python", encoding="latin1")
@@ -63,25 +106,40 @@ def evaluate_walloon_2025() -> dict[str, object]:
 
     merged = pd.merge(stream_hyd, stream_fish, on="Location", how="inner").dropna(subset=["vel_ms", "depth_m"])
     prof = SPECIES_PROFILES["stream_trout"]
-    v_si = compute_phabsim_velocity_si(merged["vel_ms"].to_numpy(dtype=np.float32), prof)
-    d_si = compute_phabsim_depth_si(merged["depth_m"].to_numpy(dtype=np.float32), prof)
-    hsi = 100.0 * (0.65 * v_si + 0.35 * d_si)
+    vel_arr = merged["vel_ms"].to_numpy(dtype=np.float32)
+    dep_arr = merged["depth_m"].to_numpy(dtype=np.float32)
+    tot_arr = merged["total_fish"].to_numpy(dtype=np.float64)
+    tr_arr = merged["trout_count"].to_numpy(dtype=np.float64)
+
+    # Walloon uses float surface velocity -> USGS alpha = 0.85
+    hsi = multiplicative_hsi(vel_arr, dep_arr, prof, alpha=0.85, w_d=0.35)
     merged["hsi"] = hsi
 
-    rho_tot, p_tot = spearmanr(merged["hsi"], merged["total_fish"])
-    rho_tr, p_tr = spearmanr(merged["hsi"], merged["trout_count"])
+    rho_tot, p_tot = spearmanr(hsi, tot_arr)
+    rho_tr, p_tr = spearmanr(hsi, tr_arr)
+    rho_neg_v, p_neg_v = spearmanr(-vel_arr, tot_arr)
+    rho_pos_d, p_pos_d = spearmanr(dep_arr, tot_arr)
 
-    med_hsi = float(np.median(merged["hsi"]))
+    med_hsi = float(np.median(hsi))
     hi = merged[merged["hsi"] >= med_hsi]["total_fish"].to_numpy(dtype=np.float64)
     lo = merged[merged["hsi"] < med_hsi]["total_fish"].to_numpy(dtype=np.float64)
-    u_stat, p_mw = mannwhitneyu(hi, lo, alternative="two-sided") if (len(hi) > 0 and len(lo) > 0) else (0.0, 1.0)
+    _, p_mw = mannwhitneyu(hi, lo, alternative="two-sided") if (len(hi) > 0 and len(lo) > 0) else (0.0, 1.0)
 
     return {
         "dataset": "Van Driessche et al. (2026) — Zenodo 22873133 (Walloon Streams, Belgium)",
+        "velocity_alpha": 0.85,
         "n_streams": int(len(merged)),
         "total_fish_individuals": int(merged["total_fish"].sum()),
         "spearman_hsi_vs_total_fish": {"rho": round(float(rho_tot), 4), "p_value": round(float(p_tot), 4)},
         "spearman_hsi_vs_trout": {"rho": round(float(rho_tr), 4), "p_value": round(float(p_tr), 4)},
+        "null_baselines_vs_total_fish": {
+            "neg_velocity": {"rho": round(float(rho_neg_v), 4), "p_value": round(float(p_neg_v), 4)},
+            "pos_depth": {"rho": round(float(rho_pos_d), 4), "p_value": round(float(p_pos_d), 4)},
+        },
+        "paired_bootstrap_delta_rho": {
+            "hsi_minus_neg_velocity": paired_bootstrap_delta_rho(hsi, -vel_arr, tot_arr),
+            "hsi_minus_pos_depth": paired_bootstrap_delta_rho(hsi, dep_arr, tot_arr),
+        },
         "high_hsi_mean_fish": round(float(np.mean(hi)), 2),
         "high_hsi_ci95": bootstrap_ci(hi),
         "low_hsi_mean_fish": round(float(np.mean(lo)), 2),
@@ -110,23 +168,38 @@ def evaluate_hagmayer_2021() -> dict[str, object]:
         fish_sum=("occurance", "sum"),
     )
 
-    # Evaluate calm-edge / ambush-fish PHABSIM curve (snakehead_bass / poeciliid calm-margin analog)
     prof = SPECIES_PROFILES["snakehead_bass"]
-    v_si = compute_phabsim_velocity_si(quads["vel_ms"].to_numpy(dtype=np.float32), prof)
-    d_si = compute_phabsim_depth_si(quads["depth_m"].to_numpy(dtype=np.float32), prof)
-    quads["hsi"] = 100.0 * (0.65 * v_si + 0.35 * d_si)
+    vel_arr = quads["vel_ms"].to_numpy(dtype=np.float32)
+    dep_arr = quads["depth_m"].to_numpy(dtype=np.float32)
+    occ_arr = quads["fish_present"].to_numpy(dtype=np.float64)
 
-    rho_occ, p_occ = spearmanr(quads["hsi"], quads["fish_present"])
-    q75 = float(np.percentile(quads["hsi"], 75))
-    q25 = float(np.percentile(quads["hsi"], 25))
+    # Hagmayer measured mid-depth current-meter velocity directly -> alpha = 1.0
+    hsi = multiplicative_hsi(vel_arr, dep_arr, prof, alpha=1.0, w_d=0.35)
+    quads["hsi"] = hsi
+
+    rho_occ, p_occ = spearmanr(hsi, occ_arr)
+    rho_neg_v, p_neg_v = spearmanr(-vel_arr, occ_arr)
+    rho_pos_d, p_pos_d = spearmanr(dep_arr, occ_arr)
+
+    q75 = float(np.percentile(hsi, 75))
+    q25 = float(np.percentile(hsi, 25))
     hi = quads[quads["hsi"] >= q75]["fish_present"].to_numpy(dtype=np.float64)
     lo = quads[quads["hsi"] <= q25]["fish_present"].to_numpy(dtype=np.float64)
     _, p_mw = mannwhitneyu(hi, lo, alternative="two-sided") if (len(hi) > 0 and len(lo) > 0) else (0.0, 1.0)
 
     return {
         "dataset": "Hagmayer, Furness & Pollux (2021) — Zenodo 4666547 (Microhabitat Transects)",
+        "velocity_alpha": 1.0,
         "n_quadrats": int(len(quads)),
         "spearman_hsi_vs_occurrence": {"rho": round(float(rho_occ), 4), "p_value": round(float(p_occ), 6)},
+        "null_baselines_vs_occurrence": {
+            "neg_velocity": {"rho": round(float(rho_neg_v), 4), "p_value": round(float(p_neg_v), 6)},
+            "pos_depth": {"rho": round(float(rho_pos_d), 4), "p_value": round(float(p_pos_d), 6)},
+        },
+        "paired_bootstrap_delta_rho": {
+            "hsi_minus_neg_velocity": paired_bootstrap_delta_rho(hsi, -vel_arr, occ_arr),
+            "hsi_minus_pos_depth": paired_bootstrap_delta_rho(hsi, dep_arr, occ_arr),
+        },
         "top_quartile_occ_rate": round(float(np.mean(hi)), 4),
         "top_quartile_ci95": bootstrap_ci(hi),
         "bottom_quartile_occ_rate": round(float(np.mean(lo)), 4),
@@ -145,22 +218,20 @@ def make_chart(walloon: dict, hagmayer: dict, out_path: pathlib.Path) -> None:
         for sp in ax.spines.values():
             sp.set_color("#334155")
 
-    # Panel 1: Walloon 13 streams (HSI vs Total Fish)
     w_df = pd.DataFrame(walloon["streams"])
     axes[0].scatter(w_df["hsi"], w_df["total_fish"], s=85, color="#38bdf8", edgecolor="white", linewidth=0.9, zorder=3)
     for _, r in w_df.iterrows():
         axes[0].annotate(r["Location"], (r["hsi"], r["total_fish"]), xytext=(5, 4), textcoords="offset points", color="#94a3b8", fontsize=7.5)
     axes[0].set_title(
-        f"Walloon 2025 Electrofishing (n={walloon['n_streams']} streams, {walloon['total_fish_individuals']} fish)\n"
-        f"Spearman rho = {walloon['spearman_hsi_vs_total_fish']['rho']:+.3f} (p = {walloon['spearman_hsi_vs_total_fish']['p_value']:.3f})",
+        f"Walloon 2025 Electrofishing (n={walloon['n_streams']} streams, alpha=0.85)\n"
+        f"HSI rho={walloon['spearman_hsi_vs_total_fish']['rho']:+.3f} vs -Vel rho={walloon['null_baselines_vs_total_fish']['neg_velocity']['rho']:+.3f}",
         color="white",
         fontsize=10,
     )
-    axes[0].set_xlabel("HydroCast PHABSIM HSI (0-100)", color="#cbd5e1")
+    axes[0].set_xlabel("HydroCast Multiplicative PHABSIM HSI (0-100)", color="#cbd5e1")
     axes[0].set_ylabel("Measured Total Fish Count", color="#cbd5e1")
     axes[0].grid(alpha=0.2, color="#475569")
 
-    # Panel 2: Hagmayer 2021 Top vs Bottom HSI quartile fish presence rate with 95% CI
     labels = ["Bottom 25% HSI\n(Poor Hydraulics)", "Top 25% HSI\n(Optimal Hydraulics)"]
     means = [hagmayer["bottom_quartile_occ_rate"] * 100.0, hagmayer["top_quartile_occ_rate"] * 100.0]
     ci_lo = [
@@ -177,8 +248,8 @@ def make_chart(walloon: dict, hagmayer: dict, out_path: pathlib.Path) -> None:
         axes[1].text(b.get_x() + b.get_width() / 2.0, m + 2.2, f"{m:.1f}%", ha="center", color="white", fontweight="bold", fontsize=10)
     axes[1].set_ylim(0, max(means) + 16)
     axes[1].set_title(
-        f"Hagmayer 2021 Microhabitat Transects (n={hagmayer['n_quadrats']} quadrats)\n"
-        f"Spearman rho = {hagmayer['spearman_hsi_vs_occurrence']['rho']:+.3f} | Mann-Whitney p = {hagmayer['mann_whitney_p']:.2e}",
+        f"Hagmayer 2021 Transects (n={hagmayer['n_quadrats']}, alpha=1.0)\n"
+        f"HSI rho={hagmayer['spearman_hsi_vs_occurrence']['rho']:+.3f} vs -Vel rho={hagmayer['null_baselines_vs_occurrence']['neg_velocity']['rho']:+.3f}",
         color="white",
         fontsize=10,
     )

@@ -15,7 +15,7 @@ def test_hydronet_v5_forward_and_res_scale():
     x = torch.randn(2, 6, 160, 256)
     pred = model(x)
     assert pred.shape == (2, 3, 160, 256)
-    assert float(pred[:, 2].min()) >= 0.0 and float(pred[:, 2].max()) <= 1.0
+    assert float(pred[:, 2].detach().min()) >= 0.0 and float(pred[:, 2].detach().max()) <= 1.0
 
 
 def test_hydronet_v5_onnx_scale_invariant():
