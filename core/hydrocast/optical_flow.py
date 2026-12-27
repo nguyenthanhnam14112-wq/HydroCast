@@ -137,8 +137,8 @@ def estimate_flow(
 def select_adaptive_stride(
     frames: list[np.ndarray],
     water_mask: np.ndarray | None = None,
-    candidates: tuple[int, ...] = (1, 2, 4, 8, 16),
-    target_disp_px: tuple[float, float] = (1.5, 8.0),
+    candidates: tuple[int, ...] = (1, 2, 4, 8),
+    target_disp_px: tuple[float, float] = (0.75, 5.0),
     max_fb_ratio: float = 0.35,
 ) -> int:
     """FB-consistency-gated adaptive frame stride selector (TRiVIA 2.1 principle).
@@ -192,7 +192,7 @@ def select_adaptive_stride(
 
         # Fallback scoring if no stride hits the exact sweet spot
         if fb_ratio <= max_fb_ratio * 1.25:
-            score = -abs(med_disp - mid_px) - 2.0 * fb_ratio
+            score = -abs(med_disp - mid_px) - 2.5 * fb_ratio
             if score > best_score:
                 best_score = score
                 best_stride = int(s)
@@ -246,6 +246,7 @@ def compute_mean_velocity_field(
     static_mask: np.ndarray | None = None,
     estimator_instance=None,
     model_pool=None,
+    return_temporal_qc: bool = False,
 ) -> dict[str, object]:
     """Compute temporally averaged 2D surface velocity (m/s) and CPU throughput (FPS)."""
     if len(frames) < 2:
@@ -286,7 +287,11 @@ def compute_mean_velocity_field(
             pool = model_pool if model_pool is not None else get_model_pool()
             raft_inst = pool.get_raft()
 
-    pair_indices = [(i, i + stride_used) for i in range(0, len(work_frames) - stride_used)]
+    non_overlap = [(i, i + stride_used) for i in range(0, len(work_frames) - stride_used, stride_used)]
+    if len(non_overlap) >= min(max_pairs, 4):
+        pair_indices = non_overlap
+    else:
+        pair_indices = [(i, i + stride_used) for i in range(0, len(work_frames) - stride_used)]
     if len(pair_indices) > max_pairs:
         # Uniformly sample pairs across the clip if more than max_pairs exist
         sel = np.linspace(0, len(pair_indices) - 1, max_pairs).round().astype(int)
@@ -296,6 +301,9 @@ def compute_mean_velocity_field(
     h, w = work_frames[0].shape[:2]
     acc_u = np.zeros((h, w), dtype=np.float64)
     acc_v = np.zeros((h, w), dtype=np.float64)
+    collect_qc = bool(return_temporal_qc and n_pairs >= 2)
+    u_hist: list[np.ndarray] = []
+    v_hist: list[np.ndarray] = []
 
     is_dl_rgb = method in ("neuflow_v2", "raft")
 
@@ -321,15 +329,20 @@ def compute_mean_velocity_field(
             neuflow_instance=neuflow_inst,
             raft_instance=raft_inst,
         )
-        acc_u += u_px / float(stride_used)
-        acc_v += v_px / float(stride_used)
+        u_step = u_px / float(stride_used)
+        v_step = v_px / float(stride_used)
+        acc_u += u_step
+        acc_v += v_step
+        if collect_qc:
+            u_hist.append(u_step.astype(np.float32))
+            v_hist.append(v_step.astype(np.float32))
 
     elapsed = max(time.perf_counter() - t0, 1e-6)
     scale_ms = float(fps) * float(meters_per_pixel)
     u_ms = (acc_u / n_pairs) * scale_ms
     v_ms = (acc_v / n_pairs) * scale_ms
 
-    return {
+    out: dict[str, object] = {
         "u_ms": u_ms.astype(np.float32),
         "v_ms": v_ms.astype(np.float32),
         "pairs_processed": n_pairs,
@@ -337,3 +350,12 @@ def compute_mean_velocity_field(
         "elapsed_s": round(elapsed, 4),
         "cpu_fps": round(n_pairs / elapsed, 2),
     }
+    if collect_qc:
+        qc_res = compute_temporal_qc_weights(np.stack(u_hist, axis=0), np.stack(v_hist, axis=0))
+        if static_mask is not None and static_mask.shape[:2] == (h, w) and np.any(~static_mask):
+            qc_eval_mask = ~static_mask
+        else:
+            qc_eval_mask = np.ones((h, w), dtype=bool)
+        out["temporal_qc"] = qc_res
+        out["qc_pass_pct"] = round(100.0 * float(np.mean(qc_res["qc_mask"][qc_eval_mask])), 1)
+    return out

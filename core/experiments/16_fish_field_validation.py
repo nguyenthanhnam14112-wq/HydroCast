@@ -19,6 +19,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy.stats import mannwhitneyu, spearmanr
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import roc_auc_score
+from sklearn.model_selection import GroupKFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core"))
@@ -97,6 +102,9 @@ def evaluate_walloon_2025() -> dict[str, object]:
     )
 
     fish["count"] = pd.to_numeric(fish["For_ind"], errors="coerce").fillna(1.0)
+    is_crayfish = fish["Species_Eng"].astype(str).str.contains("crayfish", case=False, na=False)
+    n_crayfish = int(fish.loc[is_crayfish, "count"].sum())
+    fish = fish.loc[~is_crayfish].copy()
     fish["is_trout"] = fish["Species_Eng"].astype(str).str.contains("trout", case=False, na=False)
     stream_fish = fish.groupby("Location", as_index=False).agg(
         total_fish=("count", "sum"),
@@ -125,11 +133,72 @@ def evaluate_walloon_2025() -> dict[str, object]:
     lo = merged[merged["hsi"] < med_hsi]["total_fish"].to_numpy(dtype=np.float64)
     _, p_mw = mannwhitneyu(hi, lo, alternative="two-sided") if (len(hi) > 0 and len(lo) > 0) else (0.0, 1.0)
 
+    def _safe_rho(x: np.ndarray, y: np.ndarray) -> float:
+        r, _ = spearmanr(x, y)
+        return round(float(r), 4) if np.isfinite(r) else 0.0
+
+    # Guild & per-species breakdown (explains why total_fish is dominated by slow-pool Minnow)
+    fish["sp_lower"] = fish["Species_Eng"].astype(str).str.strip().str.lower()
+    rheo = (
+        fish[fish["sp_lower"].isin(["brown trout", "bullhead"])]
+        .groupby("Location", as_index=False)["count"]
+        .sum()
+        .rename(columns={"count": "rheo_count"})
+    )
+    minnow = (
+        fish[fish["sp_lower"] == "minnow"]
+        .groupby("Location", as_index=False)["count"]
+        .sum()
+        .rename(columns={"count": "minnow_count"})
+    )
+    m_guild = (
+        merged[["Location", "vel_ms", "depth_m", "hsi"]]
+        .merge(rheo, on="Location", how="left")
+        .merge(minnow, on="Location", how="left")
+        .fillna({"rheo_count": 0.0, "minnow_count": 0.0})
+    )
+    top_species_rows = []
+    for sp_name in ["Brown trout", "Minnow", "Bullhead", "Gudgeon", "Chub", "Stone loach"]:
+        sp_df = (
+            fish[fish["sp_lower"] == sp_name.lower()]
+            .groupby("Location", as_index=False)["count"]
+            .sum()
+            .rename(columns={"count": "sp_count"})
+        )
+        ms = merged[["Location", "vel_ms", "depth_m", "hsi"]].merge(sp_df, on="Location", how="left").fillna({"sp_count": 0.0})
+        yc = ms["sp_count"].to_numpy(dtype=np.float64)
+        top_species_rows.append(
+            {
+                "species": sp_name,
+                "total_individuals": int(np.sum(yc)),
+                "rho_neg_vel": _safe_rho(-ms["vel_ms"].to_numpy(dtype=np.float64), yc),
+                "rho_pos_depth": _safe_rho(ms["depth_m"].to_numpy(dtype=np.float64), yc),
+                "rho_trout_hsi": _safe_rho(ms["hsi"].to_numpy(dtype=np.float64), yc),
+            }
+        )
+
+    guild_breakdown = {
+        "rheophilic_guild_trout_bullhead": {
+            "total_individuals": int(m_guild["rheo_count"].sum()),
+            "rho_neg_vel": _safe_rho(-m_guild["vel_ms"].to_numpy(dtype=np.float64), m_guild["rheo_count"].to_numpy(dtype=np.float64)),
+            "rho_pos_depth": _safe_rho(m_guild["depth_m"].to_numpy(dtype=np.float64), m_guild["rheo_count"].to_numpy(dtype=np.float64)),
+            "rho_trout_hsi": _safe_rho(m_guild["hsi"].to_numpy(dtype=np.float64), m_guild["rheo_count"].to_numpy(dtype=np.float64)),
+        },
+        "pool_cyprinid_minnow": {
+            "total_individuals": int(m_guild["minnow_count"].sum()),
+            "rho_neg_vel": _safe_rho(-m_guild["vel_ms"].to_numpy(dtype=np.float64), m_guild["minnow_count"].to_numpy(dtype=np.float64)),
+            "rho_pos_depth": _safe_rho(m_guild["depth_m"].to_numpy(dtype=np.float64), m_guild["minnow_count"].to_numpy(dtype=np.float64)),
+            "rho_trout_hsi": _safe_rho(m_guild["hsi"].to_numpy(dtype=np.float64), m_guild["minnow_count"].to_numpy(dtype=np.float64)),
+        },
+        "top_species": top_species_rows,
+    }
+
     return {
         "dataset": "Van Driessche et al. (2026) — Zenodo 22873133 (Walloon Streams, Belgium)",
         "velocity_alpha": 0.85,
         "n_streams": int(len(merged)),
         "total_fish_individuals": int(merged["total_fish"].sum()),
+        "excluded_non_fish_invertebrates": {"Signal Crayfish": n_crayfish},
         "spearman_hsi_vs_total_fish": {"rho": round(float(rho_tot), 4), "p_value": round(float(p_tot), 4)},
         "spearman_hsi_vs_trout": {"rho": round(float(rho_tr), 4), "p_value": round(float(p_tr), 4)},
         "null_baselines_vs_total_fish": {
@@ -140,6 +209,7 @@ def evaluate_walloon_2025() -> dict[str, object]:
             "hsi_minus_neg_velocity": paired_bootstrap_delta_rho(hsi, -vel_arr, tot_arr),
             "hsi_minus_pos_depth": paired_bootstrap_delta_rho(hsi, dep_arr, tot_arr),
         },
+        "guild_breakdown": guild_breakdown,
         "high_hsi_mean_fish": round(float(np.mean(hi)), 2),
         "high_hsi_ci95": bootstrap_ci(hi),
         "low_hsi_mean_fish": round(float(np.mean(lo)), 2),
@@ -158,10 +228,11 @@ def evaluate_hagmayer_2021() -> dict[str, object]:
     )
     df["depth"] = pd.to_numeric(df["depth"], errors="coerce")
     df["velocity"] = pd.to_numeric(df["velocity"], errors="coerce")
-    df["occurance"] = pd.to_numeric(df["occurance"], errors="coerce").fillna(0.0)
-    df = df.dropna(subset=["depth", "velocity"])
+    df["occurance"] = pd.to_numeric(df["occurance"], errors="coerce")
+    df = df.dropna(subset=["depth", "velocity", "occurance"]).copy()
 
     quads = df.groupby("quadrat", as_index=False).agg(
+        site=("site", "first"),
         depth_m=("depth", "mean"),
         vel_ms=("velocity", "mean"),
         fish_present=("occurance", "max"),
@@ -187,6 +258,71 @@ def evaluate_hagmayer_2021() -> dict[str, object]:
     lo = quads[quads["hsi"] <= q25]["fish_present"].to_numpy(dtype=np.float64)
     _, p_mw = mannwhitneyu(hi, lo, alternative="two-sided") if (len(hi) > 0 and len(lo) > 0) else (0.0, 1.0)
 
+    def _safe_rho_h(x: np.ndarray, y: np.ndarray) -> float:
+        r, _ = spearmanr(x, y)
+        return round(float(r), 4) if np.isfinite(r) else 0.0
+
+    # Per-species correlations across all 6 Costa Rican Poeciliidae species (quadrat-level, no 6x pseudoreplication)
+    sp_quads = df.groupby(["quadrat", "species"], as_index=False).agg(
+        depth=("depth", "mean"),
+        velocity=("velocity", "mean"),
+        occurance=("occurance", "max"),
+    )
+    per_species_corrs = []
+    for sp_code, sp_df in sp_quads.groupby("species"):
+        v_s = sp_df["velocity"].to_numpy(dtype=np.float32)
+        d_s = sp_df["depth"].to_numpy(dtype=np.float32)
+        y_s = sp_df["occurance"].to_numpy(dtype=np.float64)
+        hsi_s = multiplicative_hsi(v_s, d_s, prof, alpha=1.0, w_d=0.35)
+        per_species_corrs.append(
+            {
+                "species": str(sp_code),
+                "n_quadrats": int(len(sp_df)),
+                "occurrence_rate": round(float(np.mean(y_s)), 4),
+                "rho_neg_vel": _safe_rho_h(-v_s, y_s),
+                "rho_pos_depth": _safe_rho_h(d_s, y_s),
+                "rho_out_of_guild_bass_hsi": _safe_rho_h(hsi_s, y_s),
+            }
+        )
+
+    # Site-disjoint cross-validation (GroupKFold by stream site)
+    groups = quads["site"].astype(str).to_numpy()
+    n_sites = int(len(np.unique(groups)))
+    n_splits = min(5, n_sites)
+    site_disjoint_cv: dict[str, object] = {"n_sites": n_sites, "n_splits": n_splits}
+    if n_splits >= 2:
+        gkf = GroupKFold(n_splits=n_splits)
+        X_1d = (-vel_arr)[:, None].astype(np.float64)
+        X_2d = np.column_stack(
+            [vel_arr, vel_arr ** 2, dep_arr, dep_arr ** 2, vel_arr * dep_arr]
+        ).astype(np.float64)
+
+        oof_1d = np.zeros(len(quads), dtype=np.float64)
+        oof_2d = np.zeros(len(quads), dtype=np.float64)
+        for tr_idx, te_idx in gkf.split(X_2d, occ_arr, groups):
+            m1 = LogisticRegression(max_iter=500)
+            m1.fit(X_1d[tr_idx], occ_arr[tr_idx])
+            oof_1d[te_idx] = m1.predict_proba(X_1d[te_idx])[:, 1]
+
+            m2 = make_pipeline(StandardScaler(), LogisticRegression(max_iter=500))
+            m2.fit(X_2d[tr_idx], occ_arr[tr_idx])
+            oof_2d[te_idx] = m2.predict_proba(X_2d[te_idx])[:, 1]
+
+        site_disjoint_cv["models"] = {
+            "neg_velocity_only": {
+                "oof_roc_auc": round(float(roc_auc_score(occ_arr, oof_1d)), 4),
+                "oof_spearman_rho": _safe_rho_h(oof_1d, occ_arr),
+            },
+            "empirical_2d_vel_depth": {
+                "oof_roc_auc": round(float(roc_auc_score(occ_arr, oof_2d)), 4),
+                "oof_spearman_rho": _safe_rho_h(oof_2d, occ_arr),
+            },
+            "out_of_guild_phabsim_bass": {
+                "oof_roc_auc": round(float(roc_auc_score(occ_arr, hsi)), 4),
+                "oof_spearman_rho": _safe_rho_h(hsi, occ_arr),
+            },
+        }
+
     return {
         "dataset": "Hagmayer, Furness & Pollux (2021) — Zenodo 4666547 (Microhabitat Transects)",
         "velocity_alpha": 1.0,
@@ -200,6 +336,8 @@ def evaluate_hagmayer_2021() -> dict[str, object]:
             "hsi_minus_neg_velocity": paired_bootstrap_delta_rho(hsi, -vel_arr, occ_arr),
             "hsi_minus_pos_depth": paired_bootstrap_delta_rho(hsi, dep_arr, occ_arr),
         },
+        "per_species_correlations": per_species_corrs,
+        "site_disjoint_cv": site_disjoint_cv,
         "top_quartile_occ_rate": round(float(np.mean(hi)), 4),
         "top_quartile_ci95": bootstrap_ci(hi),
         "bottom_quartile_occ_rate": round(float(np.mean(lo)), 4),

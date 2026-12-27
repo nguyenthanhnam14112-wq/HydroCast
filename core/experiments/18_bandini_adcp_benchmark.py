@@ -24,6 +24,7 @@ from hydrocast.bandini_eval import (
     load_bandini_sites,
     read_bandini_clip,
 )
+from hydrocast.dl_models import segment_nadir_water
 from hydrocast.hydronet_infer import HydroNetV7ONNXRefiner
 from hydrocast.optical_flow import compute_mean_velocity_field
 
@@ -42,15 +43,21 @@ def main() -> None:
         if len(frames) < 4:
             continue
 
-        # Initial pixel-space flow with FB-gated adaptive stride to determine flow direction & perpendicular width
+        # Pre-segment nadir water BEFORE adaptive striding so static banks do not dominate median disp
+        pre_water_mask = segment_nadir_water(frames)["water_mask"]
+        static_mask = ~pre_water_mask
+
+        # Initial pixel-space flow with stabilization + masked FB-gated adaptive stride
         vel_px = compute_mean_velocity_field(
             frames,
             method="dis_medium",
             fps=1.0,
             meters_per_pixel=1.0,
             use_glare_filter=True,
+            use_stabilization=True,
             max_pairs=12,
             stride="auto",
+            static_mask=static_mask,
         )
         stride_used = int(vel_px["stride_used"])
         water_mask, mpp, width_px = compute_nadir_water_mask_and_mpp(
@@ -59,21 +66,26 @@ def main() -> None:
             u_px=vel_px["u_ms"],
             v_px=vel_px["v_ms"],
         )
+        static_mask = ~water_mask
 
-        # Equal max_pairs=12 and identical stride_used for DIS-Medium and HydroNet v7
+        # Equal max_pairs=12 and identical stride_used + stabilization for DIS-Medium and HydroNet v7
         vel_dis = compute_mean_velocity_field(
             frames,
             method="dis_medium",
             fps=fps,
             meters_per_pixel=mpp,
             use_glare_filter=True,
+            use_stabilization=True,
             max_pairs=12,
             stride=stride_used,
+            static_mask=static_mask,
+            return_temporal_qc=True,
         )
         spd_dis = np.hypot(vel_dis["u_ms"], vel_dis["v_ms"])
         dis_mean = float(np.mean(spd_dis[water_mask])) if np.any(water_mask) else float(np.mean(spd_dis))
 
         v7_mean = None
+        v7_qc_pct = None
         if v7_refiner is not None:
             res_v7 = v7_refiner.refine_sequence(
                 frames,
@@ -81,11 +93,15 @@ def main() -> None:
                 fps=fps,
                 meters_per_pixel=mpp,
                 use_glare_filter=True,
+                use_stabilization=True,
                 max_pairs=12,
                 stride=stride_used,
+                static_mask=static_mask,
+                return_temporal_qc=True,
             )
             spd_v7 = np.hypot(res_v7["u_ms"], res_v7["v_ms"])
             v7_mean = float(np.mean(spd_v7[water_mask])) if np.any(water_mask) else float(np.mean(spd_v7))
+            v7_qc_pct = float(res_v7.get("qc_pass_pct", 0.0))
 
         row: dict[str, object] = {
             "site": meta["site"],
@@ -102,6 +118,8 @@ def main() -> None:
             "pivlab_mean_ms": meta["pivlab_mean_ms"],
             "dis_medium_mean_ms": round(dis_mean, 4),
             "v7_mean_ms": round(v7_mean, 4) if v7_mean is not None else None,
+            "dis_qc_pass_pct": round(float(vel_dis.get("qc_pass_pct", 0.0)), 1),
+            "v7_qc_pass_pct": round(v7_qc_pct, 1) if v7_qc_pct is not None else None,
         }
 
         if meta["is_duplicate_gt"]:

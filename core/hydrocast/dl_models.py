@@ -58,20 +58,44 @@ def segment_nadir_water(
     clean = cv2.morphologyEx(raw_water, cv2.MORPH_OPEN, k_open)
     clean = cv2.morphologyEx(clean, cv2.MORPH_CLOSE, k_close)
 
-    # Keep significant water components (>= 1% of frame area) without closing large dry islands
+    # Keep significant moving water seed components (>= 1% of frame area)
     min_area = max(64, int(0.01 * h * w))
     num_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(clean, connectivity=8)
-    water_mask = np.zeros((h, w), dtype=bool)
+    seed_mask = np.zeros((h, w), dtype=bool)
     for lbl in range(1, num_lbl):
         if int(stats[lbl, cv2.CC_STAT_AREA]) >= min_area:
-            water_mask |= labels == lbl
+            seed_mask |= labels == lbl
 
     # Fallback if scene is ultra-low-contrast and motion threshold rejected everything
-    if not np.any(water_mask):
-        water_mask = ~veg_mask
+    if not np.any(seed_mask):
+        seed_mask = ~veg_mask
+
+    # Expand moving turbulent core to full wetted non-vegetation channel via CIE-LAB color similarity
+    if ref.ndim == 3 and np.any(seed_mask):
+        lab = cv2.cvtColor(ref, cv2.COLOR_BGR2LAB).astype(np.float32)
+        seed_lab = lab[seed_mask]
+        med_lab = np.median(seed_lab, axis=0)
+        mad_lab = float(np.median(np.linalg.norm(seed_lab - med_lab, axis=1)))
+        lab_dist = np.linalg.norm(lab - med_lab, axis=2)
+        color_ok = lab_dist <= max(32.0, 2.8 * mad_lab)
+
+        water_cand = (((~veg_mask) & color_ok) | seed_mask).astype(np.uint8)
+        k_small = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        water_cand = cv2.morphologyEx(water_cand, cv2.MORPH_OPEN, k_small)
+        num_c, lbl_c, _, _ = cv2.connectedComponentsWithStats(water_cand, connectivity=8)
+        water_mask = np.zeros((h, w), dtype=bool)
+        for lbl in range(1, num_c):
+            comp = lbl_c == lbl
+            if np.any(comp & seed_mask):
+                water_mask |= comp
+        if not np.any(water_mask):
+            water_mask = seed_mask
+    else:
+        water_mask = seed_mask
 
     return {
         "water_mask": water_mask,
+        "core_moving_mask": seed_mask,
         "obstacle_mask": ~water_mask,
         "sky_mask": np.zeros((h, w), dtype=bool),
         "veg_mask": veg_mask,

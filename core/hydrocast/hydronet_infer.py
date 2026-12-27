@@ -8,8 +8,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-from .hydronet_v6 import compute_v6_features
-from .hydronet_v7 import compute_v7_input
+from .hydronet_features import compute_v6_features, compute_v7_input
 
 
 class HydroNetONNXRefiner:
@@ -330,10 +329,11 @@ class HydroNetV7ONNXRefiner:
         return_raw: bool = False,
         estimator_instance=None,
         static_mask: np.ndarray | None = None,
+        return_temporal_qc: bool = False,
     ) -> dict[str, object]:
         """Single-pass per-pair optical flow + HydroNet v7 refinement with optional adaptive striding."""
-        from .optical_flow import _create_dis, estimate_flow, select_adaptive_stride
-        from .preprocess import stabilize_sequence, suppress_glare
+        from .optical_flow import _create_dis, compute_temporal_qc_weights, estimate_flow, select_adaptive_stride
+        from .preprocess import stabilize_sequence, suppress_glare, suppress_glare_bgr
 
         if len(frames) < 2:
             raise ValueError("Need at least 2 frames for refine_sequence.")
@@ -349,17 +349,35 @@ class HydroNetV7ONNXRefiner:
             if stride_used >= len(work_frames):
                 stride_used = 1
 
-        pair_indices = [(i, i + stride_used) for i in range(0, len(work_frames) - stride_used)]
+        non_overlap = [(i, i + stride_used) for i in range(0, len(work_frames) - stride_used, stride_used)]
+        if len(non_overlap) >= min(max_pairs, 4):
+            pair_indices = non_overlap
+        else:
+            pair_indices = [(i, i + stride_used) for i in range(0, len(work_frames) - stride_used)]
         if len(pair_indices) > max_pairs:
             sel = np.linspace(0, len(pair_indices) - 1, max_pairs).round().astype(int)
             pair_indices = [pair_indices[k] for k in sel]
         n_pairs = len(pair_indices)
 
         dis_inst = None
+        neuflow_inst = None
+        raft_inst = None
         if base_method == "dis_fast":
             dis_inst = estimator_instance or _create_dis(cv2.DISOPTICAL_FLOW_PRESET_FAST)
         elif base_method == "dis_medium":
             dis_inst = estimator_instance or _create_dis(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+        elif base_method == "neuflow_v2":
+            if estimator_instance is not None:
+                neuflow_inst = estimator_instance
+            else:
+                from .dl_models import get_model_pool
+                neuflow_inst = get_model_pool().get_neuflow()
+        elif base_method == "raft":
+            if estimator_instance is not None:
+                raft_inst = estimator_instance
+            else:
+                from .dl_models import get_model_pool
+                raft_inst = get_model_pool().get_raft()
 
         h, w = work_frames[0].shape[:2]
         acc_u = np.zeros((h, w), dtype=np.float64)
@@ -367,24 +385,52 @@ class HydroNetV7ONNXRefiner:
         acc_c = np.zeros((h, w), dtype=np.float64)
         acc_raw_u = np.zeros((h, w), dtype=np.float64) if return_raw else None
         acc_raw_v = np.zeros((h, w), dtype=np.float64) if return_raw else None
+        collect_qc = bool(return_temporal_qc and n_pairs >= 2)
+        u_hist: list[np.ndarray] = []
+        v_hist: list[np.ndarray] = []
 
         scale_ms = max(float(fps) * float(meters_per_pixel), 1e-6)
         eff_fps = float(fps) / float(stride_used)
+        is_dl_rgb = base_method in ("neuflow_v2", "raft")
 
-        def _prep(fr: np.ndarray) -> np.ndarray:
+        def _prep_gray(fr: np.ndarray) -> np.ndarray:
             g = cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY) if fr.ndim == 3 else fr
             return suppress_glare(g) if use_glare_filter else g
 
-        prep_cache: dict[int, np.ndarray] = {}
-        for idx0, idx1 in pair_indices:
-            if idx0 not in prep_cache:
-                prep_cache[idx0] = _prep(work_frames[idx0])
-            if idx1 not in prep_cache:
-                prep_cache[idx1] = _prep(work_frames[idx1])
-            g0 = prep_cache[idx0]
-            g1 = prep_cache[idx1]
+        def _prep_flow(fr: np.ndarray) -> np.ndarray:
+            if is_dl_rgb:
+                if use_glare_filter:
+                    return suppress_glare_bgr(fr) if fr.ndim == 3 else suppress_glare(fr)
+                return fr
+            return _prep_gray(fr)
 
-            u_px, v_px = estimate_flow(g0, g1, method=base_method, dis_instance=dis_inst)
+        flow_cache: dict[int, np.ndarray] = {}
+        gray_cache: dict[int, np.ndarray] = {}
+        for idx0, idx1 in pair_indices:
+            if idx0 not in gray_cache:
+                gray_cache[idx0] = _prep_gray(work_frames[idx0])
+            if idx1 not in gray_cache:
+                gray_cache[idx1] = _prep_gray(work_frames[idx1])
+            g0 = gray_cache[idx0]
+            g1 = gray_cache[idx1]
+
+            if is_dl_rgb:
+                if idx0 not in flow_cache:
+                    flow_cache[idx0] = _prep_flow(work_frames[idx0])
+                if idx1 not in flow_cache:
+                    flow_cache[idx1] = _prep_flow(work_frames[idx1])
+                f0, f1 = flow_cache[idx0], flow_cache[idx1]
+            else:
+                f0, f1 = g0, g1
+
+            u_px, v_px = estimate_flow(
+                f0,
+                f1,
+                method=base_method,
+                dis_instance=dis_inst,
+                neuflow_instance=neuflow_inst,
+                raft_instance=raft_inst,
+            )
             ur_ms, vr_ms, cm = self.refine(
                 u_px * (eff_fps * float(meters_per_pixel)),
                 v_px * (eff_fps * float(meters_per_pixel)),
@@ -396,6 +442,9 @@ class HydroNetV7ONNXRefiner:
             acc_u += ur_ms
             acc_v += vr_ms
             acc_c += cm
+            if collect_qc:
+                u_hist.append(ur_ms)
+                v_hist.append(vr_ms)
             if return_raw and acc_raw_u is not None and acc_raw_v is not None:
                 acc_raw_u += (u_px / float(stride_used)) * scale_ms
                 acc_raw_v += (v_px / float(stride_used)) * scale_ms
@@ -412,5 +461,13 @@ class HydroNetV7ONNXRefiner:
         if return_raw and acc_raw_u is not None and acc_raw_v is not None:
             out["raw_u_ms"] = (acc_raw_u / n_pairs).astype(np.float32)
             out["raw_v_ms"] = (acc_raw_v / n_pairs).astype(np.float32)
+        if collect_qc:
+            qc_res = compute_temporal_qc_weights(np.stack(u_hist, axis=0), np.stack(v_hist, axis=0))
+            if static_mask is not None and static_mask.shape[:2] == (h, w) and np.any(~static_mask):
+                qc_eval_mask = ~static_mask
+            else:
+                qc_eval_mask = np.ones((h, w), dtype=bool)
+            out["temporal_qc"] = qc_res
+            out["qc_pass_pct"] = round(100.0 * float(np.mean(qc_res["qc_mask"][qc_eval_mask])), 1)
         return out
 

@@ -1,5 +1,5 @@
 {
-  "protocol": "Exact-K Bodart 07+08, equal max_pairs=12, 2mx2m spatial block-bootstrap 95% CIs, bank leakage MAE",
+  "protocol": "Exact-K Bodart 07+08, equal max_pairs=12, 2mx2m spatial block-bootstrap 95% CIs, bank leakage MAE, 20-scene syn_locked_test",
   "held_out_bodart_07_08": [
     {
       "model": "dis_fast",
@@ -14,7 +14,7 @@
       "mape_block_ci95_lo": 8.82,
       "mape_block_ci95_hi": 16.6,
       "mean_bank_mae_px": 0.2308,
-      "mean_cpu_fps": 31.1
+      "mean_cpu_fps": 60.94
     },
     {
       "model": "dis_medium",
@@ -29,7 +29,7 @@
       "mape_block_ci95_lo": 8.38,
       "mape_block_ci95_hi": 15.56,
       "mean_bank_mae_px": 0.2293,
-      "mean_cpu_fps": 21.13
+      "mean_cpu_fps": 50.94
     },
     {
       "model": "DIS-Med + HydroNet v7 FP32",
@@ -44,7 +44,7 @@
       "mape_block_ci95_lo": 8.48,
       "mape_block_ci95_hi": 14.42,
       "mean_bank_mae_px": 0.1517,
-      "mean_cpu_fps": 1.36
+      "mean_cpu_fps": 7.71
     },
     {
       "model": "neuflow_v2",
@@ -59,7 +59,7 @@
       "mape_block_ci95_lo": 9.27,
       "mape_block_ci95_hi": 16.66,
       "mean_bank_mae_px": 0.2712,
-      "mean_cpu_fps": 0.18
+      "mean_cpu_fps": 1.11
     }
   ],
   "paired_block_bootstrap_delta": {
@@ -69,18 +69,28 @@
       "block_ci95_hi": 0.0302
     }
   },
-  "rotated_90_glare_ood": {
-    "dis_medium_mae_ms": 0.0666,
+  "synthetic_rotation_equivariance_90": {
+    "note": "In-distribution synthetic D4 rotation-equivariance + glare check (NOT OOD)",
+    "dis_medium_epe_ms": 0.0666,
     "dis_medium_mape_pct": 4.56,
-    "v7_mae_ms": 0.0496,
+    "v7_epe_ms": 0.0496,
     "v7_mape_pct": 3.28,
-    "mae_improvement_pct": 25.6
+    "epe_improvement_pct": 25.6
   },
-  "rotated_180_glare_ood": {
-    "dis_medium_mae_ms": 0.0676,
+  "synthetic_rotation_equivariance_180": {
+    "note": "In-distribution synthetic D4 rotation-equivariance + glare check (NOT OOD)",
+    "dis_medium_epe_ms": 0.0676,
     "dis_medium_mape_pct": 4.61,
-    "v7_mae_ms": 0.0494,
+    "v7_epe_ms": 0.0494,
     "v7_mape_pct": 2.9,
-    "mae_improvement_pct": 26.8
+    "epe_improvement_pct": 26.8
+  },
+  "synthetic_locked_test_20": {
+    "n_scenes": 20,
+    "dis_medium_water_epe_px": 0.5496,
+    "dis_medium_bank_mae_px": 0.1883,
+    "v7_water_epe_px": 0.4045,
+    "v7_bank_mae_px": 0.0872,
+    "water_epe_improvement_pct": 26.4
   }
 }

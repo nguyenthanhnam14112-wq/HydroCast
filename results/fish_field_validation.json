@@ -3,7 +3,10 @@
     "dataset": "Van Driessche et al. (2026) \u2014 Zenodo 22873133 (Walloon Streams, Belgium)",
     "velocity_alpha": 0.85,
     "n_streams": 13,
-    "total_fish_individuals": 3590,
+    "total_fish_individuals": 3549,
+    "excluded_non_fish_invertebrates": {
+      "Signal Crayfish": 41
+    },
     "spearman_hsi_vs_total_fish": {
       "rho": 0.4341,
       "p_value": 0.1383
@@ -34,15 +37,73 @@
         "ci95_hi": 1.0981
       }
     },
-    "high_hsi_mean_fish": 356.29,
+    "guild_breakdown": {
+      "rheophilic_guild_trout_bullhead": {
+        "total_individuals": 576,
+        "rho_neg_vel": -0.2582,
+        "rho_pos_depth": -0.5495,
+        "rho_trout_hsi": -0.1758
+      },
+      "pool_cyprinid_minnow": {
+        "total_individuals": 1559,
+        "rho_neg_vel": 0.6602,
+        "rho_pos_depth": 0.0,
+        "rho_trout_hsi": 0.3934
+      },
+      "top_species": [
+        {
+          "species": "Brown trout",
+          "total_individuals": 98,
+          "rho_neg_vel": -0.2822,
+          "rho_pos_depth": -0.4973,
+          "rho_trout_hsi": -0.1788
+        },
+        {
+          "species": "Minnow",
+          "total_individuals": 1559,
+          "rho_neg_vel": 0.6602,
+          "rho_pos_depth": 0.0,
+          "rho_trout_hsi": 0.3934
+        },
+        {
+          "species": "Bullhead",
+          "total_individuals": 478,
+          "rho_neg_vel": -0.2369,
+          "rho_pos_depth": -0.5152,
+          "rho_trout_hsi": -0.1791
+        },
+        {
+          "species": "Gudgeon",
+          "total_individuals": 312,
+          "rho_neg_vel": 0.4804,
+          "rho_pos_depth": 0.4352,
+          "rho_trout_hsi": 0.3787
+        },
+        {
+          "species": "Chub",
+          "total_individuals": 230,
+          "rho_neg_vel": 0.0836,
+          "rho_pos_depth": 0.2061,
+          "rho_trout_hsi": 0.1755
+        },
+        {
+          "species": "Stone loach",
+          "total_individuals": 203,
+          "rho_neg_vel": 0.13,
+          "rho_pos_depth": 0.0996,
+          "rho_trout_hsi": -0.0028
+        }
+      ]
+    },
+    "high_hsi_mean_fish": 351.29,
     "high_hsi_ci95": [
-      179.1893,
-      573.5714
+      171.1107,
+      571.45
     ],
-    "low_hsi_mean_fish": 182.67,
+    "low_hsi_mean_fish": 181.67,
     "low_hsi_ci95": [
-      99.9583,
-      285.0375
+      99.6333,
+      283.225
     ],
     "mann_whitney_p": 0.2343,
     "streams": [
@@ -59,7 +120,7 @@
         "vel_ms": 0.2,
         "depth_m": 0.327,
         "hsi": 83.0250015258789,
-        "total_fish": 174.0,
+        "total_fish": 167.0,
         "trout_count": 5.0
       },
       {
@@ -75,7 +136,7 @@
         "vel_ms": 0.226,
         "depth_m": 0.153,
         "hsi": 58.500999450683594,
-        "total_fish": 271.0,
+        "total_fish": 266.0,
         "trout_count": 18.0
       },
       {
@@ -115,7 +176,7 @@
         "vel_ms": 0.187,
         "depth_m": 0.364,
         "hsi": 87.4800033569336,
-        "total_fish": 144.0,
+        "total_fish": 119.0,
         "trout_count": 25.0
       },
       {
@@ -131,7 +192,7 @@
         "vel_ms": 0.351,
         "depth_m": 0.497,
         "hsi": 75.68499755859375,
-        "total_fish": 111.0,
+        "total_fish": 110.0,
         "trout_count": 1.0
       },
       {
@@ -139,7 +200,7 @@
         "vel_ms": 0.736,
         "depth_m": 0.563,
         "hsi": 46.51599884033203,
-        "total_fish": 148.0,
+        "total_fish": 147.0,
         "trout_count": 0.0
       },
       {
@@ -147,7 +208,7 @@
         "vel_ms": 0.079,
         "depth_m": 0.368,
         "hsi": 75.81999969482422,
-        "total_fish": 400.0,
+        "total_fish": 398.0,
         "trout_count": 0.0
       }
     ]
@@ -180,6 +241,74 @@
         "delta_rho": 0.3689,
         "ci95_lo": 0.3028,
         "ci95_hi": 0.4349
+      }
+    },
+    "per_species_correlations": [
+      {
+        "species": "brachi",
+        "n_quadrats": 429,
+        "occurrence_rate": 0.4406,
+        "rho_neg_vel": 0.6777,
+        "rho_pos_depth": -0.3901,
+        "rho_out_of_guild_bass_hsi": 0.0886
+      },
+      {
+        "species": "gilli",
+        "n_quadrats": 828,
+        "occurrence_rate": 0.3164,
+        "rho_neg_vel": 0.5096,
+        "rho_pos_depth": -0.3827,
+        "rho_out_of_guild_bass_hsi": -0.042
+      },
+      {
+        "species": "gobio",
+        "n_quadrats": 438,
+        "occurrence_rate": 0.258,
+        "rho_neg_vel": 0.0139,
+        "rho_pos_depth": 0.2346,
+        "rho_out_of_guild_bass_hsi": 0.1715
+      },
+      {
+        "species": "pauci",
+        "n_quadrats": 558,
+        "occurrence_rate": 0.4713,
+        "rho_neg_vel": 0.1688,
+        "rho_pos_depth": -0.0025,
+        "rho_out_of_guild_bass_hsi": 0.1824
+      },
+      {
+        "species": "retro",
+        "n_quadrats": 1068,
+        "occurrence_rate": 0.5431,
+        "rho_neg_vel": 0.036,
+        "rho_pos_depth": -0.0445,
+        "rho_out_of_guild_bass_hsi": 0.0907
+      },
+      {
+        "species": "turru",
+        "n_quadrats": 328,
+        "occurrence_rate": 0.5122,
+        "rho_neg_vel": 0.3312,
+        "rho_pos_depth": -0.2049,
+        "rho_out_of_guild_bass_hsi": 0.183
+      }
+    ],
+    "site_disjoint_cv": {
+      "n_sites": 10,
+      "n_splits": 5,
+      "models": {
+        "neg_velocity_only": {
+          "oof_roc_auc": 0.7163,
+          "oof_spearman_rho": 0.3153
+        },
+        "empirical_2d_vel_depth": {
+          "oof_roc_auc": 0.7263,
+          "oof_spearman_rho": 0.3297
+        },
+        "out_of_guild_phabsim_bass": {
+          "oof_roc_auc": 0.594,
+          "oof_spearman_rho": 0.137
+        }
       }
     },
     "top_quartile_occ_rate": 0.7727,

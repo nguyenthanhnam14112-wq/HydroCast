@@ -174,6 +174,28 @@ def analyze_stillwater_habitat(
     }
 
 
+def compute_riffle_guarded_manning_depth_1d(
+    vel_ms: np.ndarray,
+    anchor_depth_m: float,
+    vel_cv_thresh: float = 0.45,
+) -> tuple[np.ndarray, str, float]:
+    """Riffle-guarded damped Manning relative depth profile for 1D cross-sections."""
+    v = np.asarray(vel_ms, dtype=np.float64)
+    mean_spd = float(np.mean(v)) if v.size > 0 else 0.3
+    std_spd = float(np.std(v)) if v.size > 0 else 0.0
+    vel_cv = std_spd / max(mean_spd, 1e-3)
+    med_spd = max(float(np.median(v)) if v.size > 0 else 0.3, 0.08)
+
+    if vel_cv > float(vel_cv_thresh):
+        pred = np.full(v.shape, float(anchor_depth_m), dtype=np.float32)
+        return pred, "riffle_guard_const", round(vel_cv, 3)
+
+    rel_vel = np.clip(v / med_spd, 0.35, 1.50)
+    manning_factor = 1.0 + 0.35 * ((rel_vel ** 0.65) - 1.0)
+    pred = (float(anchor_depth_m) * manning_factor).astype(np.float32)
+    return pred, "damped_manning", round(vel_cv, 3)
+
+
 def estimate_turbid_depth_map(
     frame_bgr: np.ndarray,
     speed_ms: np.ndarray,

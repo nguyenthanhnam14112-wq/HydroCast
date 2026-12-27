@@ -217,6 +217,23 @@ class HydroCastAPIHandler(BaseHTTPRequestHandler):
             use_hydronet_v7 = bool(req.get("use_hydronet_v7", False))
             use_hydronet_v6 = bool(req.get("use_hydronet_v6", False))
             use_glare_filter = bool(req.get("use_glare_filter", True))
+            apply_qc_gating = bool(req.get("apply_qc_gating", False))
+            raw_stride = req.get("stride", None)
+            if raw_stride is not None:
+                if isinstance(raw_stride, str) and raw_stride.lower() == "auto":
+                    req_stride: int | str | None = "auto"
+                else:
+                    try:
+                        s_int = int(raw_stride)
+                    except (TypeError, ValueError):
+                        self._send_json(400, {"error": "stride must be 'auto' or an integer >= 1", "request_id": request_id})
+                        return
+                    if s_int < 1:
+                        self._send_json(400, {"error": "stride must be >= 1", "request_id": request_id})
+                        return
+                    req_stride = s_int
+            else:
+                req_stride = None
             perspective = req.get("perspective")
 
             with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp:
@@ -253,6 +270,8 @@ class HydroCastAPIHandler(BaseHTTPRequestHandler):
             else:
                 obs_mask = detect_static_obstacles(frames)
 
+            stride_arg: int | str = req_stride if req_stride is not None else ("auto" if len(frames) >= 6 else 1)
+
             if use_hydronet_v7 and DEFAULT_HYDRONET_V7_PATH.exists() and method in ("dis_fast", "dis_medium"):
                 vel = pool.get_hydronet_v7(DEFAULT_HYDRONET_V7_PATH).refine_sequence(
                     frames,
@@ -261,6 +280,9 @@ class HydroCastAPIHandler(BaseHTTPRequestHandler):
                     meters_per_pixel=mpp,
                     use_glare_filter=use_glare_filter,
                     max_pairs=12,
+                    stride=stride_arg,
+                    static_mask=obs_mask,
+                    return_temporal_qc=(len(frames) >= 3),
                 )
             elif use_hydronet_v6 and DEFAULT_HYDRONET_V6_PATH.exists() and method in ("dis_fast", "dis_medium"):
                 vel = pool.get_hydronet_v6(DEFAULT_HYDRONET_V6_PATH).refine_sequence(
@@ -279,7 +301,10 @@ class HydroCastAPIHandler(BaseHTTPRequestHandler):
                     meters_per_pixel=mpp,
                     use_glare_filter=use_glare_filter,
                     max_pairs=12,
+                    stride=stride_arg,
+                    static_mask=obs_mask,
                     model_pool=pool,
+                    return_temporal_qc=(len(frames) >= 3),
                 )
 
             phys = compute_physics_fields(vel["u_ms"], vel["v_ms"], meters_per_pixel=mpp)
@@ -287,6 +312,9 @@ class HydroCastAPIHandler(BaseHTTPRequestHandler):
             hsi = compute_habitat_suitability(
                 phys["speed_ms"], phys["vorticity_s1"], phys["shear_s1"], obs_mask, species=species
             )
+            qc_gating_applied = bool(apply_qc_gating and "temporal_qc" in vel)
+            if qc_gating_applied:
+                hsi = (hsi * vel["temporal_qc"]["weights"]).astype(np.float32)
             spots = extract_cast_recommendations(
                 hsi, phys["u_ms"], phys["v_ms"], obs_mask, top_k=3, meters_per_pixel=mpp
             )
@@ -303,16 +331,28 @@ class HydroCastAPIHandler(BaseHTTPRequestHandler):
             else:
                 mean_spd, eddy_pct, seam_pct = 0.0, 0.0, 0.0
 
+            qc_pct_raw = float(vel.get("qc_pass_pct", 0.0))
+            qc_pct = round(qc_pct_raw, 1) if np.isfinite(qc_pct_raw) else 0.0
+            hn_conf = None
+            if "conf_map" in vel and np.any(valid):
+                cm_val = float(np.mean(vel["conf_map"][valid]))
+                if np.isfinite(cm_val):
+                    hn_conf = round(cm_val, 3)
+
             self._send_json(
                 200,
                 {
                     "request_id": request_id,
                     "method": method,
                     "ortho_applied": ortho_applied,
+                    "stride_used": int(vel.get("stride_used", 1)),
+                    "qc_gating_applied": qc_gating_applied,
                     "meters_per_pixel": round(float(mpp), 5),
                     "cpu_fps": float(vel["cpu_fps"]),
                     "mean_speed_ms": round(mean_spd, 3),
                     "signal_confidence": float(conf["mean_confidence"]),
+                    "temporal_qc_pass_pct": qc_pct,
+                    "hydronet_conf": hn_conf,
                     "is_stillwater": bool(conf["is_stillwater"]),
                     "eddy_pct": round(eddy_pct, 2),
                     "seam_pct": round(seam_pct, 2),

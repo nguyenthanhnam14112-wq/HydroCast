@@ -1,5 +1,5 @@
 model,paradigm,size_kb,n_gt_points,n_spatial_blocks,mean_epe_ms,epe_block_ci95_lo,epe_block_ci95_hi,mean_mape_pct,mape_block_ci95_lo,mape_block_ci95_hi,mean_bank_mae_px,mean_cpu_fps
-dis_fast,Classical CV,0.0,8474,32,0.2648,0.222,0.313,12.42,8.82,16.6,0.2308,31.1
-dis_medium,Classical CV,0.0,8474,32,0.2156,0.1833,0.2534,11.61,8.38,15.56,0.2293,21.13
-DIS-Med + HydroNet v7 FP32,Edge-ONNX (v7),532.8,8474,32,0.2163,0.186,0.2504,11.25,8.48,14.42,0.1517,1.36
-neuflow_v2,DL ONNX (40.2 MB),41213.1,8474,32,0.2179,0.1788,0.2606,12.79,9.27,16.66,0.2712,0.18
+dis_fast,Classical CV,0.0,8474,32,0.2648,0.222,0.313,12.42,8.82,16.6,0.2308,60.94
+dis_medium,Classical CV,0.0,8474,32,0.2156,0.1833,0.2534,11.61,8.38,15.56,0.2293,50.94
+DIS-Med + HydroNet v7 FP32,Edge-ONNX (v7),532.8,8474,32,0.2163,0.186,0.2504,11.25,8.48,14.42,0.1517,7.71
+neuflow_v2,DL ONNX (40.2 MB),41213.1,8474,32,0.2179,0.1788,0.2606,12.79,9.27,16.66,0.2712,1.11

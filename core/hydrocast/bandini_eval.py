@@ -96,18 +96,42 @@ def load_bandini_sites(base_dir: str | pathlib.Path) -> list[dict[str, object]]:
         )
         is_duplicate_gt = (dup_of is not None) or span_mismatch
 
-        # Velocity field selection: Krokån MFpro.mat vel_surf has near-surface probe dropout
-        vel_surf = _finite_nonneg(gt_mat["vel_surf"]) if "vel_surf" in gt_mat else np.array([])
-        vel_0_2 = _finite_nonneg(gt_mat["vel_0_2"]) if "vel_0_2" in gt_mat else np.array([])
+        # Velocity field selection:
+        # 1. Krokån MFpro.mat: per MFPRO_readme.txt, patch ONLY vel_surf == 0 dropout indices with vel_0_2
+        # 2. Kilan MFpro.mat: per PIV_readme.txt, exclude dry mid-channel island (14.2-19.2 m) zero entries
+        vel_surf_raw = np.asarray(gt_mat["vel_surf"], dtype=np.float64).ravel() if "vel_surf" in gt_mat else np.array([])
+        vel_0_2_raw = np.asarray(gt_mat["vel_0_2"], dtype=np.float64).ravel() if "vel_0_2" in gt_mat else np.array([])
+        vel_surf = _finite_nonneg(vel_surf_raw)
+        vel_0_2 = _finite_nonneg(vel_0_2_raw)
         gt_field = "vel_surf"
         gt_vel = vel_surf
+        dry_island_excluded_pts = 0
+
         if (
             site_name == "Krokån"
-            and vel_0_2.size >= 10
-            and (vel_surf.size == 0 or float(np.mean(vel_surf)) < 0.75 * float(np.mean(vel_0_2)))
+            and vel_0_2_raw.size == vel_surf_raw.size
+            and vel_surf_raw.size >= 10
         ):
-            gt_field = "vel_0_2"
-            gt_vel = vel_0_2
+            patched = np.where(
+                (vel_surf_raw == 0.0) & np.isfinite(vel_0_2_raw) & (vel_0_2_raw > 0.0),
+                vel_0_2_raw,
+                vel_surf_raw,
+            )
+            patched = _finite_nonneg(patched)
+            if patched.size >= 10:
+                gt_field = "vel_surf_patched_0_2"
+                gt_vel = patched
+        elif (
+            site_name == "Kilan"
+            and vel_surf.size >= 10
+            and float(np.mean(vel_surf == 0.0)) > 0.15
+            and piv_mean is not None
+        ):
+            dry_island_excluded_pts = int(np.sum(vel_surf == 0.0))
+            wetted = vel_surf[vel_surf > 0.0]
+            if wetted.size >= 10:
+                gt_field = "vel_surf_wetted_excl_island"
+                gt_vel = wetted
 
         xs_width_m = float(piv_xs_width_m) if (is_duplicate_gt and piv_xs_width_m) else float(gt_xs_width_m)
         gt_mean_ms = float(np.mean(gt_vel)) if gt_vel.size > 0 else float("nan")
@@ -122,6 +146,7 @@ def load_bandini_sites(base_dir: str | pathlib.Path) -> list[dict[str, object]]:
                 "gt_sha256": file_sha[:16],
                 "is_duplicate_gt": bool(is_duplicate_gt),
                 "duplicate_of": dup_of,
+                "dry_island_excluded_pts": dry_island_excluded_pts,
                 "xs_width_m": round(xs_width_m, 2),
                 "gt_mean_ms": round(gt_mean_ms, 4) if np.isfinite(gt_mean_ms) else None,
                 "pivlab_mean_ms": round(piv_mean, 4) if piv_mean is not None else None,
@@ -161,12 +186,14 @@ def read_bandini_clip(
     video_path: str | pathlib.Path,
     target_width: int = 480,
     max_frames: int = 48,
+    target_duration_s: float = 3.0,
 ) -> tuple[list[np.ndarray], float]:
-    """Load and resize a Bandini nadir UAV clip."""
+    """Load and resize a Bandini nadir UAV clip (~3.0 s window for 24-60 fps clips)."""
     cap = cv2.VideoCapture(str(video_path))
     fps = float(cap.get(cv2.CAP_PROP_FPS)) or 25.0
+    n_target = max(int(max_frames), min(180, int(round(fps * float(target_duration_s)))))
     frames: list[np.ndarray] = []
-    while len(frames) < max_frames:
+    while len(frames) < n_target:
         ok, fr = cap.read()
         if not ok:
             break

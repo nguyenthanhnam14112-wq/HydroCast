@@ -7,6 +7,22 @@ on:
     branches: [ main, master ]
 
 jobs:
+  inference-no-torch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install lightweight inference dependencies (no PyTorch)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Verify ONNX inference imports without PyTorch
+        run: |
+          python -c "import sys; sys.path.insert(0, 'core'); import hydrocast; from hydrocast.hydronet_infer import HydroNetV7ONNXRefiner; ref = HydroNetV7ONNXRefiner('edge_model/hydronet_v7.onnx'); assert 'torch' not in sys.modules"
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -15,11 +31,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install CPU-only PyTorch & dependencies
+      - name: Install CPU-only PyTorch & training/test dependencies
         run: |
           python -m pip install --upgrade pip
           pip install --index-url https://download.pytorch.org/whl/cpu torch>=2.5.0
-          pip install -r requirements.txt
+          pip install -r requirements-train.txt
       - name: Bytecode compileall check
         run: python -m compileall -q core web_app api tests
       - name: Run unit tests (strict UserWarning check)

@@ -23,9 +23,9 @@
       "320x480": 4.8e-07
     },
     "max_abs_diff_overall": 4.8e-07,
-    "cpu_latency_272x480_ms": 478.65,
-    "cpu_fps_272x480": 2.09,
-    "within_latency_budget": false,
+    "cpu_latency_272x480_ms": 55.48,
+    "cpu_fps_272x480": 18.02,
+    "within_latency_budget": true,
     "metadata_props": {
       "model": "HydroNetV7",
       "version": "7.1-A_EPE_Static",

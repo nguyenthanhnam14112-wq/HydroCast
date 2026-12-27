@@ -27,7 +27,8 @@ sys.path.insert(0, str(ROOT / "core"))
 
 from hydrocast.bodart_gt import evaluate_on_bodart_scenario
 from hydrocast.hydronet_infer import HydroNetV7ONNXRefiner
-from hydrocast.optical_flow import compute_mean_velocity_field
+from hydrocast.optical_flow import compute_mean_velocity_field, estimate_flow
+from hydrocast.preprocess import suppress_glare
 from hydrocast.synthetic_bench import generate_synthetic_river_boulder
 
 
@@ -85,7 +86,8 @@ def _eval_rotated_glare(
     dis_mape = float(100.0 * np.mean(np.abs(dis_spd[mov] - gt_spd[mov]) / np.maximum(gt_spd[mov], 0.15)))
 
     out: dict[str, object] = {
-        "dis_medium_mae_ms": round(dis_epe, 4),
+        "note": "In-distribution synthetic D4 rotation-equivariance + glare check (NOT OOD)",
+        "dis_medium_epe_ms": round(dis_epe, 4),
         "dis_medium_mape_pct": round(dis_mape, 2),
     }
     if v7_refiner is not None:
@@ -100,10 +102,54 @@ def _eval_rotated_glare(
         v7_epe = float(np.mean(np.hypot(v7["u_ms"][valid] - gt_u[valid], v7["v_ms"][valid] - gt_v[valid])))
         v7_spd = np.hypot(v7["u_ms"], v7["v_ms"])
         v7_mape = float(100.0 * np.mean(np.abs(v7_spd[mov] - gt_spd[mov]) / np.maximum(gt_spd[mov], 0.15)))
-        out["v7_mae_ms"] = round(v7_epe, 4)
+        out["v7_epe_ms"] = round(v7_epe, 4)
         out["v7_mape_pct"] = round(v7_mape, 2)
-        out["mae_improvement_pct"] = round(100.0 * (1.0 - v7_epe / max(dis_epe, 1e-6)), 1)
+        out["epe_improvement_pct"] = round(100.0 * (1.0 - v7_epe / max(dis_epe, 1e-6)), 1)
     return out
+
+
+def _eval_syn_locked_test(v7_refiner: HydroNetV7ONNXRefiner | None) -> dict[str, object] | None:
+    """Evaluate DIS-Medium vs HydroNet v7 on the 20 locked synthetic test scenes (cache_v7_npz/te_syn_*.npz)."""
+    cache_dir = ROOT / "data" / "cache_v7_npz"
+    idx_path = cache_dir / "index.json"
+    if not idx_path.exists():
+        return None
+    info = json.loads(idx_path.read_text(encoding="utf-8"))
+    te_files = [cache_dir / f for f in info.get("te_syn_files", []) if (cache_dir / f).exists()]
+    if not te_files:
+        return None
+
+    dis_epes, dis_banks, v7_epes, v7_banks = [], [], [], []
+    for p in te_files:
+        with np.load(p) as sm:
+            x = sm["x"].astype(np.float32)  # [u_init, v_init, g0_norm, g1_norm]
+            y = sm["y"].astype(np.float32)  # [u_gt, v_gt] in px
+            wat = sm["valid_water"].astype(bool)
+            stat = sm["static_mask"].astype(bool)
+        u_in, v_in = x[0], x[1]
+        g0_u8 = np.clip(np.round(x[2] * 255.0), 0, 255).astype(np.uint8)
+        g1_u8 = np.clip(np.round(x[3] * 255.0), 0, 255).astype(np.uint8)
+        dis_epes.append(float(np.mean(np.hypot(u_in[wat] - y[0][wat], v_in[wat] - y[1][wat]))))
+        if np.any(stat):
+            dis_banks.append(float(np.mean(np.hypot(u_in[stat], v_in[stat]))))
+        if v7_refiner is not None:
+            ur, vr, _ = v7_refiner.refine(u_in, v_in, g0_u8, g1_u8, fps=1.0, meters_per_pixel=1.0)
+            v7_epes.append(float(np.mean(np.hypot(ur[wat] - y[0][wat], vr[wat] - y[1][wat]))))
+            if np.any(stat):
+                v7_banks.append(float(np.mean(np.hypot(ur[stat], vr[stat]))))
+
+    res: dict[str, object] = {
+        "n_scenes": len(te_files),
+        "dis_medium_water_epe_px": round(float(np.mean(dis_epes)), 4),
+        "dis_medium_bank_mae_px": round(float(np.mean(dis_banks)), 4) if dis_banks else None,
+    }
+    if v7_epes:
+        d_m = float(np.mean(dis_epes))
+        v_m = float(np.mean(v7_epes))
+        res["v7_water_epe_px"] = round(v_m, 4)
+        res["v7_bank_mae_px"] = round(float(np.mean(v7_banks)), 4) if v7_banks else None
+        res["water_epe_improvement_pct"] = round(100.0 * (1.0 - v_m / max(d_m, 1e-6)), 1)
+    return res
 
 
 def main() -> None:
@@ -235,17 +281,19 @@ def main() -> None:
     get_model_pool().clear()
     gc.collect()
 
-    # Genuine MAE & MAPE on Rotated 90° and 180° Glare OOD (clean divergence-free isotropic synth)
+    # Genuine Vector EPE & MAPE on Rotated 90° and 180° Synthetic Glare + 20 locked synthetic test scenes
     bench = generate_synthetic_river_boulder(width=480, height=320, num_frames=16, add_glare=True, seed=99)
     rot90 = _eval_rotated_glare(bench, cv2.ROTATE_90_CLOCKWISE, v7_refiner)
     rot180 = _eval_rotated_glare(bench, cv2.ROTATE_180, v7_refiner)
+    syn_locked = _eval_syn_locked_test(v7_refiner)
 
     out_summary = {
-        "protocol": "Exact-K Bodart 07+08, equal max_pairs=12, 2mx2m spatial block-bootstrap 95% CIs, bank leakage MAE",
+        "protocol": "Exact-K Bodart 07+08, equal max_pairs=12, 2mx2m spatial block-bootstrap 95% CIs, bank leakage MAE, 20-scene syn_locked_test",
         "held_out_bodart_07_08": rows,
         "paired_block_bootstrap_delta": paired_delta,
-        "rotated_90_glare_ood": rot90,
-        "rotated_180_glare_ood": rot180,
+        "synthetic_rotation_equivariance_90": rot90,
+        "synthetic_rotation_equivariance_180": rot180,
+        "synthetic_locked_test_20": syn_locked,
     }
 
     pd.DataFrame(rows).to_csv(ROOT / "results" / "statistical_rigor_benchmark.csv", index=False)

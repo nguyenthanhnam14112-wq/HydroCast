@@ -24,27 +24,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
-def compute_v7_input(
-    u_init_px: np.ndarray,
-    v_init_px: np.ndarray,
-    prev_frame: np.ndarray,
-    curr_frame: np.ndarray,
-) -> np.ndarray:
-    """Build the compact 4-channel FP32 input tensor (4, H, W) = [u_px, v_px, g0_norm, g1_norm]."""
-    h, w = u_init_px.shape[:2]
-    g0_u8 = cv2.cvtColor(prev_frame, cv2.COLOR_BGR2GRAY) if prev_frame.ndim == 3 else prev_frame
-    g1_u8 = cv2.cvtColor(curr_frame, cv2.COLOR_BGR2GRAY) if curr_frame.ndim == 3 else curr_frame
-    if g0_u8.shape[:2] != (h, w):
-        g0_u8 = cv2.resize(g0_u8, (w, h), interpolation=cv2.INTER_LINEAR)
-    if g1_u8.shape[:2] != (h, w):
-        g1_u8 = cv2.resize(g1_u8, (w, h), interpolation=cv2.INTER_LINEAR)
-
-    g0 = g0_u8.astype(np.float32) / 255.0
-    g1 = g1_u8.astype(np.float32) / 255.0
-    return np.stack(
-        [u_init_px.astype(np.float32), v_init_px.astype(np.float32), g0, g1],
-        axis=0,
-    ).astype(np.float32)
+from .hydronet_features import compute_v7_input
 
 
 def _norm_act(ch: int, norm: str = "bn") -> list[nn.Module]:

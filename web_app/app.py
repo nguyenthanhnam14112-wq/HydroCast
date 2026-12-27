@@ -238,6 +238,11 @@ def main() -> None:
         ):
             sim_glare = st.checkbox("Simulate Sun Glare (for filter testing)", value=False)
         use_stab = st.checkbox("Handheld Camera Stabilization", value=False)
+        use_adaptive_stride = st.checkbox(
+            "Adaptive Frame Stride (FB-Gated)",
+            value=(source_mode in ("Geul River (Zenodo Dataset)", "Ngwerere River (pyorc Dataset)", "Upload Your Video (.mp4/.avi)")),
+        )
+        apply_qc_gating = st.checkbox("Gate HSI by Temporal QC Confidence", value=False)
 
         st.header("3. Perspective & Display")
         default_persp_idx = 3 if source_mode == "Bodart 07 River (Oblique Camera)" else 0
@@ -482,6 +487,10 @@ def main() -> None:
             obs_mask = detect_static_obstacles(frames, std_thresh=obs_std_thresh)
 
     with st.spinner("Analyzing river surface flow & locating cast targets..."):
+        qc_pass_pct: float | None = None
+        v7_conf_mean: float | None = None
+        temporal_qc_weights: np.ndarray | None = None
+        stride_arg: int | str = "auto" if use_adaptive_stride else 1
         if use_hydronet and (not is_dl_flow) and v7_onnx.exists():
             v7_res = pool.get_hydronet_v7(v7_onnx).refine_sequence(
                 frames,
@@ -491,12 +500,21 @@ def main() -> None:
                 use_glare_filter=use_glare,
                 use_stabilization=use_stab,
                 max_pairs=12,
+                stride=stride_arg,
                 return_raw=True,
                 static_mask=obs_mask,
+                return_temporal_qc=(len(frames) >= 3),
             )
             raw_u, raw_v = v7_res["raw_u_ms"], v7_res["raw_v_ms"]
             u_ms, v_ms = v7_res["u_ms"], v7_res["v_ms"]
             display_fps = v7_res["cpu_fps"]
+            if "qc_pass_pct" in v7_res:
+                qc_pass_pct = float(v7_res["qc_pass_pct"])
+            if "temporal_qc" in v7_res:
+                temporal_qc_weights = v7_res["temporal_qc"]["weights"]
+            if "conf_map" in v7_res:
+                wm_c = ~obs_mask if obs_mask is not None and np.any(~obs_mask) else np.ones_like(u_ms, dtype=bool)
+                v7_conf_mean = float(np.mean(v7_res["conf_map"][wm_c]))
         else:
             vel = compute_mean_velocity_field(
                 frames,
@@ -505,12 +523,18 @@ def main() -> None:
                 meters_per_pixel=mpp,
                 use_glare_filter=use_glare,
                 use_stabilization=use_stab,
+                stride=stride_arg,
                 static_mask=obs_mask,
                 model_pool=pool,
+                return_temporal_qc=(len(frames) >= 3),
             )
             raw_u, raw_v = vel["u_ms"], vel["v_ms"]
             u_ms, v_ms = raw_u, raw_v
             display_fps = vel["cpu_fps"]
+            if "qc_pass_pct" in vel:
+                qc_pass_pct = float(vel["qc_pass_pct"])
+            if "temporal_qc" in vel:
+                temporal_qc_weights = vel["temporal_qc"]["weights"]
             if use_hydronet and (not is_dl_flow):
                 if v6_onnx.exists() or v6_int8_onnx.exists():
                     v6_path = v6_onnx if v6_onnx.exists() else v6_int8_onnx
@@ -628,6 +652,8 @@ def main() -> None:
             depth_map_m=depth_map_m,
             depth_weight=0.22 if use_depth_hsi else 0.0,
         )
+        if apply_qc_gating and temporal_qc_weights is not None:
+            hsi = (hsi * temporal_qc_weights).astype(np.float32)
         spots = extract_cast_recommendations(
             hsi,
             phys["u_ms"],
@@ -652,6 +678,10 @@ def main() -> None:
     c3.metric("Eddy Coverage", f"{eddy_pct:.1f}%")
     c4.metric("Top Spot Score", f"{spots[0]['hsi_score'] if spots else 0:.0f}/100")
     c5.metric("Signal Confidence", f"{conf['mean_confidence']:.2f}")
+    if qc_pass_pct is not None and v7_conf_mean is not None:
+        st.caption(f"Observability Gate — WRAFT Temporal QC Pass: {qc_pass_pct:.1f}% | HydroNet Confidence: {v7_conf_mean:.2f}")
+    elif qc_pass_pct is not None:
+        st.caption(f"Observability Gate — WRAFT Temporal QC Pass: {qc_pass_pct:.1f}%")
 
     if conf["is_stillwater"]:
         st.warning("Mirror/still water detected: switching to bank structure, shade, and relative depth cues below.")

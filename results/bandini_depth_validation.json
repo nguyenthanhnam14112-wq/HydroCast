@@ -1,20 +1,25 @@
 {
-  "dataset": "Bandini et al. (2021) \u2014 Zenodo 5149856 (PIV.mat measured depth_AT_Vsurf)",
+  "dataset": "Bandini et al. (2021) — Zenodo 5149856 (PIV.mat measured depth_AT_Vsurf)",
+  "oracle_anchor_caveat": "Evaluates relative cross-sectional bathymetry profile given known reach-mean depth anchor_m (not blind absolute depth).",
   "sites": [
     {
       "site": "Guden_GamleSkibelundvej",
       "n_points": 88,
+      "mode": "damped_manning",
+      "vel_cv": 0.359,
       "mean_true_depth_m": 2.092,
-      "manning_mae_m": 0.343,
+      "manning_mae_m": 0.539,
       "constant_mean_mae_m": 0.667,
-      "spearman_rho": 0.8712,
+      "spearman_rho": 0.8734,
       "p_value": 0.0
     },
     {
       "site": "Guden_Svostrupvej",
       "n_points": 18,
+      "mode": "damped_manning",
+      "vel_cv": 0.203,
       "mean_true_depth_m": 2.665,
-      "manning_mae_m": 0.529,
+      "manning_mae_m": 0.287,
       "constant_mean_mae_m": 0.336,
       "spearman_rho": 0.5318,
       "p_value": 0.0231
@@ -22,31 +27,37 @@
     {
       "site": "Kilan",
       "n_points": 77,
+      "mode": "riffle_guard_const",
+      "vel_cv": 0.529,
       "mean_true_depth_m": 0.721,
-      "manning_mae_m": 0.351,
+      "manning_mae_m": 0.115,
       "constant_mean_mae_m": 0.115,
-      "spearman_rho": 0.2046,
-      "p_value": 0.0742
+      "spearman_rho": 0.0,
+      "p_value": 1.0
     },
     {
-      "site": "Krok?n",
+      "site": "Krokån",
       "n_points": 98,
+      "mode": "riffle_guard_const",
+      "vel_cv": 0.798,
       "mean_true_depth_m": 0.561,
-      "manning_mae_m": 0.361,
+      "manning_mae_m": 0.135,
       "constant_mean_mae_m": 0.135,
-      "spearman_rho": -0.386,
-      "p_value": 0.0001
+      "spearman_rho": 0.0,
+      "p_value": 1.0
     },
     {
-      "site": "?tran",
+      "site": "Ätran",
       "n_points": 83,
+      "mode": "riffle_guard_const",
+      "vel_cv": 0.834,
       "mean_true_depth_m": 0.619,
-      "manning_mae_m": 0.305,
+      "manning_mae_m": 0.124,
       "constant_mean_mae_m": 0.124,
-      "spearman_rho": 0.5905,
-      "p_value": 0.0
+      "spearman_rho": 0.0,
+      "p_value": 1.0
     }
   ],
-  "overall_manning_mae_m": 0.378,
+  "overall_manning_mae_m": 0.24,
   "overall_constant_mean_mae_m": 0.275
 }

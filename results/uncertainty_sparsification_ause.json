@@ -1,0 +1,254 @@
+{
+  "protocol": "Ilg et al. (2018) / Poggi et al. (2020) / Kim & Huang (2026) Sparsification AUSE, AURG & 10-bin ECE (0%-99% removal, bilinear sampling, Exact-K Bodart 07+08, max_pairs=12, 2m x 2m block CI)",
+  "pooled_07_08": {
+    "n_gt_points": 8474,
+    "n_spatial_blocks": 32,
+    "mean_epe_v7_ms": 0.2163,
+    "mean_epe_dis_ms": 0.2156,
+    "estimators": [
+      {
+        "estimator": "HydroNet v7 + Temporal Consistency QC",
+        "ause": 0.2675,
+        "aurg": 0.1716,
+        "ece_reliability": 0.4422,
+        "epe_full_ms": 0.2163,
+        "epe_at_50pct_kept_ms": 0.1729,
+        "error_drop_at_50pct_pct": 20.0,
+        "spearman_rho_vs_epe": 0.4024,
+        "spearman_p": 0.0,
+        "ause_minus_random": -0.1716,
+        "ause_diff_block_ci95": [
+          -0.2626,
+          -0.0844
+        ]
+      },
+      {
+        "estimator": "RAW dis_medium + Temporal Consistency QC (0 KB)",
+        "ause": 0.374,
+        "aurg": 0.0837,
+        "ece_reliability": 0.3784,
+        "epe_full_ms": 0.2156,
+        "epe_at_50pct_kept_ms": 0.1927,
+        "error_drop_at_50pct_pct": 10.6,
+        "spearman_rho_vs_epe": 0.1625,
+        "spearman_p": 2.918e-51,
+        "ause_minus_random": -0.0837,
+        "ause_diff_block_ci95": [
+          -0.2029,
+          0.0413
+        ]
+      },
+      {
+        "estimator": "HydroNet v7 Combined (conf * QC)",
+        "ause": 0.2975,
+        "aurg": 0.1416,
+        "ece_reliability": 0.0909,
+        "epe_full_ms": 0.2163,
+        "epe_at_50pct_kept_ms": 0.1757,
+        "error_drop_at_50pct_pct": 18.7,
+        "spearman_rho_vs_epe": 0.3449,
+        "spearman_p": 3.028e-235,
+        "ause_minus_random": -0.1416,
+        "ause_diff_block_ci95": [
+          -0.2404,
+          -0.0327
+        ]
+      },
+      {
+        "estimator": "HydroNet v7 conf_map",
+        "ause": 0.2946,
+        "aurg": 0.1445,
+        "ece_reliability": 0.1167,
+        "epe_full_ms": 0.2163,
+        "epe_at_50pct_kept_ms": 0.1813,
+        "error_drop_at_50pct_pct": 16.2,
+        "spearman_rho_vs_epe": 0.2934,
+        "spearman_p": 8.411e-168,
+        "ause_minus_random": -0.1445,
+        "ause_diff_block_ci95": [
+          -0.2341,
+          -0.0443
+        ]
+      },
+      {
+        "estimator": "Random baseline",
+        "ause": 0.4391,
+        "aurg": 0.0,
+        "ece_reliability": 0.2452,
+        "epe_full_ms": 0.2163,
+        "epe_at_50pct_kept_ms": 0.2145,
+        "error_drop_at_50pct_pct": 0.8,
+        "spearman_rho_vs_epe": 0.0151,
+        "spearman_p": 0.1646
+      }
+    ]
+  },
+  "per_scenario": {
+    "07_oblique00": {
+      "n_gt_points": 4143,
+      "n_spatial_blocks": 16,
+      "mean_epe_v7_ms": 0.1934,
+      "mean_epe_dis_ms": 0.1918,
+      "estimators": [
+        {
+          "estimator": "HydroNet v7 + Temporal Consistency QC",
+          "ause": 0.2732,
+          "aurg": 0.1399,
+          "ece_reliability": 0.448,
+          "epe_full_ms": 0.1934,
+          "epe_at_50pct_kept_ms": 0.1619,
+          "error_drop_at_50pct_pct": 16.3,
+          "spearman_rho_vs_epe": 0.3541,
+          "spearman_p": 1.261e-122,
+          "ause_minus_random": -0.1399,
+          "ause_diff_block_ci95": [
+            -0.2387,
+            -0.027
+          ]
+        },
+        {
+          "estimator": "RAW dis_medium + Temporal Consistency QC (0 KB)",
+          "ause": 0.4875,
+          "aurg": -0.049,
+          "ece_reliability": 0.4166,
+          "epe_full_ms": 0.1918,
+          "epe_at_50pct_kept_ms": 0.1978,
+          "error_drop_at_50pct_pct": -3.1,
+          "spearman_rho_vs_epe": -0.0872,
+          "spearman_p": 1.877e-08,
+          "ause_minus_random": 0.049,
+          "ause_diff_block_ci95": [
+            -0.0421,
+            0.1656
+          ]
+        },
+        {
+          "estimator": "HydroNet v7 Combined (conf * QC)",
+          "ause": 0.2735,
+          "aurg": 0.1396,
+          "ece_reliability": 0.1098,
+          "epe_full_ms": 0.1934,
+          "epe_at_50pct_kept_ms": 0.1757,
+          "error_drop_at_50pct_pct": 9.2,
+          "spearman_rho_vs_epe": 0.2379,
+          "spearman_p": 2.22e-54,
+          "ause_minus_random": -0.1396,
+          "ause_diff_block_ci95": [
+            -0.2145,
+            -0.0205
+          ]
+        },
+        {
+          "estimator": "HydroNet v7 conf_map",
+          "ause": 0.2873,
+          "aurg": 0.1258,
+          "ece_reliability": 0.1589,
+          "epe_full_ms": 0.1934,
+          "epe_at_50pct_kept_ms": 0.1812,
+          "error_drop_at_50pct_pct": 6.3,
+          "spearman_rho_vs_epe": 0.1937,
+          "spearman_p": 2.64e-36,
+          "ause_minus_random": -0.1258,
+          "ause_diff_block_ci95": [
+            -0.2019,
+            -0.0019
+          ]
+        },
+        {
+          "estimator": "Random baseline",
+          "ause": 0.4131,
+          "aurg": 0.0,
+          "ece_reliability": 0.2506,
+          "epe_full_ms": 0.1934,
+          "epe_at_50pct_kept_ms": 0.1939,
+          "error_drop_at_50pct_pct": -0.3,
+          "spearman_rho_vs_epe": -0.0063,
+          "spearman_p": 0.6835
+        }
+      ]
+    },
+    "08_oblique01": {
+      "n_gt_points": 4331,
+      "n_spatial_blocks": 16,
+      "mean_epe_v7_ms": 0.2381,
+      "mean_epe_dis_ms": 0.2384,
+      "estimators": [
+        {
+          "estimator": "HydroNet v7 + Temporal Consistency QC",
+          "ause": 0.2622,
+          "aurg": 0.1886,
+          "ece_reliability": 0.438,
+          "epe_full_ms": 0.2381,
+          "epe_at_50pct_kept_ms": 0.1841,
+          "error_drop_at_50pct_pct": 22.7,
+          "spearman_rho_vs_epe": 0.4335,
+          "spearman_p": 5.947e-198,
+          "ause_minus_random": -0.1886,
+          "ause_diff_block_ci95": [
+            -0.2822,
+            -0.078
+          ]
+        },
+        {
+          "estimator": "RAW dis_medium + Temporal Consistency QC (0 KB)",
+          "ause": 0.2888,
+          "aurg": 0.1779,
+          "ece_reliability": 0.3416,
+          "epe_full_ms": 0.2384,
+          "epe_at_50pct_kept_ms": 0.1874,
+          "error_drop_at_50pct_pct": 21.4,
+          "spearman_rho_vs_epe": 0.3622,
+          "spearman_p": 2.09e-134,
+          "ause_minus_random": -0.1779,
+          "ause_diff_block_ci95": [
+            -0.3041,
+            0.0134
+          ]
+        },
+        {
+          "estimator": "HydroNet v7 Combined (conf * QC)",
+          "ause": 0.2971,
+          "aurg": 0.1537,
+          "ece_reliability": 0.0934,
+          "epe_full_ms": 0.2381,
+          "epe_at_50pct_kept_ms": 0.1812,
+          "error_drop_at_50pct_pct": 23.9,
+          "spearman_rho_vs_epe": 0.4259,
+          "spearman_p": 2.029e-190,
+          "ause_minus_random": -0.1537,
+          "ause_diff_block_ci95": [
+            -0.2786,
+            -0.0159
+          ]
+        },
+        {
+          "estimator": "HydroNet v7 conf_map",
+          "ause": 0.2784,
+          "aurg": 0.1723,
+          "ece_reliability": 0.1198,
+          "epe_full_ms": 0.2381,
+          "epe_at_50pct_kept_ms": 0.1889,
+          "error_drop_at_50pct_pct": 20.6,
+          "spearman_rho_vs_epe": 0.4002,
+          "spearman_p": 2.788e-166,
+          "ause_minus_random": -0.1723,
+          "ause_diff_block_ci95": [
+            -0.2751,
+            -0.0241
+          ]
+        },
+        {
+          "estimator": "Random baseline",
+          "ause": 0.4508,
+          "aurg": 0.0,
+          "ece_reliability": 0.2453,
+          "epe_full_ms": 0.2381,
+          "epe_at_50pct_kept_ms": 0.2342,
+          "error_drop_at_50pct_pct": 1.6,
+          "spearman_rho_vs_epe": 0.0335,
+          "spearman_p": 0.02758
+        }
+      ]
+    }
+  }
+}

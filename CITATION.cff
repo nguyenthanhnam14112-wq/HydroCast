@@ -1,17 +1,18 @@
 cff-version: 1.2.0
-message: "If you use this software or benchmark in your research, please cite it as below."
-title: "HydroCast: Physics-Informed Surface Velocimetry and Hydraulic Microhabitat Mapping"
-version: 1.0.0
-date-released: 2026-12-16
-license: MIT
+message: "If you use HydroCast in your research or software, please cite it as below."
+title: "HydroCast: Photometric-Wavelet Edge Optical River Velocimetry with Calibrated Observability Gating"
+type: software
 authors:
   - family-names: "Nguyen"
     given-names: "Thanh Nam"
     alias: "nguyenthanhnam14112-wq"
+license: MIT
+year: 2026
 keywords:
+  - river-velocimetry
   - optical-flow
   - lspiv
-  - river-velocimetry
-  - fluid-dynamics
-  - hydraulic-habitat
-  - computer-vision
+  - uncertainty-estimation
+  - onnx
+  - edge-ai
+  - phabsim
